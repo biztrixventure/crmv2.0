@@ -1424,3 +1424,20 @@ The owner asked for HR and Accounts to be taken out of the CRM. QA and QA2 stay 
   - The mig 314 trigger still writes an `hr_employees` row for each new login. That is harmless.
   - Dropping these tables would be a separate, deliberate step. Back them up first.
 - To reach HR from the CRM, a company can turn on `external_hr` (Admin -> Connections -> External modules, mig 348). Its people then get a link to hr.vertexpakistan.com.
+
+### A closer's corrections reach the fronter's card (mig 360, PENDING)
+The fronter's dashboard reads the TRANSFER (`form_data`); a closer corrects the
+name / vehicle / address on the SALE. Nothing copied it back, so the fronter kept
+seeing the details they got wrong on an approved sale (reported 2026-11-29).
+- Fix is a trigger on `sales` (`fn_sale_sync_transfer_details`, AFTER INSERT OR
+  UPDATE OF customer_name, form_data, transfer_id), because sales are written
+  from many doors. It never blocks a sale write.
+- Only keys the transfer ALREADY has; a blank is "no news"; phone keys never
+  (lead identity); vehicle keys only while it is the transfer's ONLY sale.
+- The fronter's original values are kept in `form_data.fronter_original`
+  (first value wins).
+- **The sale's own `form_data.customer_name` is a stale copy of the transfer's**;
+  the corrected name is the `customer_name` COLUMN.
+- Not applied: both apply attempts were declined on 2026-11-29. Existing sales
+  are NOT backfilled; re-saving a sale (or a no-op
+  `UPDATE sales SET customer_name = customer_name WHERE id = ...`) syncs it.
