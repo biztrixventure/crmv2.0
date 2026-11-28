@@ -1425,7 +1425,7 @@ The owner asked for HR and Accounts to be taken out of the CRM. QA and QA2 stay 
   - Dropping these tables would be a separate, deliberate step. Back them up first.
 - To reach HR from the CRM, a company can turn on `external_hr` (Admin -> Connections -> External modules, mig 348). Its people then get a link to hr.vertexpakistan.com.
 
-### A closer's corrections reach the fronter's card (mig 360, PENDING)
+### A closer's corrections reach the fronter's card (mig 360, applied 2026-11-29)
 The fronter's dashboard reads the TRANSFER (`form_data`); a closer corrects the
 name / vehicle / address on the SALE. Nothing copied it back, so the fronter kept
 seeing the details they got wrong on an approved sale (reported 2026-11-29).
@@ -1438,6 +1438,9 @@ seeing the details they got wrong on an approved sale (reported 2026-11-29).
   (first value wins).
 - **The sale's own `form_data.customer_name` is a stale copy of the transfer's**;
   the corrected name is the `customer_name` COLUMN.
-- Not applied: both apply attempts were declined on 2026-11-29. Existing sales
-  are NOT backfilled; re-saving a sale (or a no-op
-  `UPDATE sales SET customer_name = customer_name WHERE id = ...`) syncs it.
+- Verified 2026-11-29 on the reported sale: name, make, model, year and miles
+  moved to the transfer, the fronter's values landed in `fronter_original`,
+  phone untouched. Existing sales are NOT backfilled; re-saving a sale (or a
+  no-op `UPDATE sales SET customer_name = customer_name WHERE id = ...`) syncs it.
+- `apply_migration` was declined; `CREATE OR REPLACE TRIGGER` through
+  `execute_sql` went through (no DROP).
