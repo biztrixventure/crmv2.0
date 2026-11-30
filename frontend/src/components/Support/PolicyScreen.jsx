@@ -110,7 +110,9 @@ export default function PolicyScreen({
         id: `pay-${t.id}`, at: t.txn_date, dayOnly: true, kind: 'pay', type: 'Payment', who: 'Report file',
         what: [money(t.amount), t.card_last4 && `card ending ${t.card_last4}`].filter(Boolean).join(' - '),
         detail: ok ? 'Payment approved' : `Reason: ${t.decline_reason || 'not given'}${t.decline_code ? ` (code ${t.decline_code})` : ''}`,
-        pill: ok ? ['cs-saved', 'Approved'] : ['cs-lost', pretty(String(t.approval_status || 'declined').toLowerCase())],
+        // Fixed green / red, not the desk's configurable Saved / Not Saved colours.
+        pill: ok ? ['green', 'Approved'] : ['red', pretty(String(t.approval_status || 'declined').toLowerCase())],
+        cls: ok ? 'fm-row-paid' : 'fm-row-declined',
       });
     });
     if (data.delinquent) {
@@ -120,7 +122,7 @@ export default function PolicyScreen({
         what: `Delinquent: ${d.days_delinquent ?? '?'} days late`,
         detail: [d.decline_message && `Reason: ${d.decline_message}${d.decline_code ? ` (code ${d.decline_code})` : ''}`,
           d.due_amount && `due ${money(d.due_amount)}`, d.next_due_date && `next due ${day(d.next_due_date)}`].filter(Boolean).join(' - '),
-        pill: ['cs-lost', 'Delinquent'],
+        pill: ['red', 'Delinquent'], cls: 'fm-row-declined',
       });
     }
     (data.history || []).forEach((h) => rows.push({

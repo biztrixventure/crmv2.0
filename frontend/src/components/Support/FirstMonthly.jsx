@@ -24,6 +24,7 @@ import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import SxDialog from './SxDialog';
 import { SortTh, useClientSort } from './sxSort';
 import { day, dateTime, saleStatus, errText } from './supportFormat';
+import { fmTone } from './fmTone';
 
 const STEP_KEYS = ['fu1', 'fu2', 'fu3', 'final'];
 const LIVE_TYPES = ['support_first_monthly_due'];
@@ -202,7 +203,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                       // logged or corrected by an agent at any time.
                       const editable = canWork && s.state !== 'na';
                       return (
-                        <td key={k} className={`fm-cell fm-${s.state}`} title={tip}>
+                        <td key={k} className={`fm-cell fm-${s.state} ${k === 'final' && s.state === 'done' ? fmTone(s.result) : ''}`} title={tip}>
                           {editable
                             ? <button type="button" className="fm-btn" onClick={() => openStep(r, k)}>{cellText(s)}</button>
                             : cellText(s)}
@@ -210,7 +211,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                         </td>
                       );
                     })}
-                    <td className="num" title={r.delinquent ? [r.delinquent.decline_message, r.delinquent.due_amount ? `due ${r.delinquent.due_amount}` : ''].filter(Boolean).join(' - ') : ''}>
+                    <td className={`num ${r.delinquent ? 'fm-declined' : ''}`} title={r.delinquent ? [r.delinquent.decline_message, r.delinquent.due_amount ? `due ${r.delinquent.due_amount}` : ''].filter(Boolean).join(' - ') : ''}>
                       {r.delinquent ? <b>{r.delinquent.days_delinquent ?? ''}</b> : ''}
                     </td>
                   </tr>

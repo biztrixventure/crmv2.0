@@ -195,6 +195,14 @@
 .sx-upbox { border: 1px solid #8a8a8a; background: #f4f4f4; padding: 9px 10px; display: flex; flex-direction: column; gap: 5px; }
 .sx-upbox-title { font-weight: 700; font-size: 14px; border-bottom: 1px solid #b5b5b5; padding-bottom: 4px; }
 .sx-upbox-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+/* Payment went through = green, declined / delinquent = red. After the fm-<state>
+   rules on purpose: a done status cell is fm-done AND one of these, and the
+   later rule wins. */
+.sx-grid td.fm-paid     { background: #22c55e; color: #06280f; font-weight: 600; }
+.sx-grid td.fm-declined { background: #e5484d; color: #fff; font-weight: 600; }
+.sx-grid td.fm-declined .fm-file, .sx-grid td.fm-paid .fm-file { color: inherit; }
+.sx-grid tbody tr.fm-row-paid td     { background: #d9f7df; }
+.sx-grid tbody tr.fm-row-declined td { background: #fde1e1; }
 .fm-file { font-size: 11px; font-style: italic; color: #1c5fa8; font-weight: 400; }
 .fm-btn { background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-align: left; }
 .fm-btn:focus-visible { outline: 2px solid #1c5fa8; outline-offset: 1px; }

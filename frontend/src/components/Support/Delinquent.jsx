@@ -14,6 +14,7 @@ import { RefreshCw, Download } from 'lucide-react';
 import client from '../../api/client';
 import { SortTh, useClientSort } from './sxSort';
 import { day, dateTime, money, errText } from './supportFormat';
+import { fmTone } from './fmTone';
 
 export default function Delinquent({ onOpenSale, onExport }) {
   const [data, setData] = useState(null);
@@ -96,15 +97,15 @@ export default function Delinquent({ onOpenSale, onExport }) {
                   </td>
                   <td className="nowrap">{r.sale?.customer_phone || ''}</td>
                   <td className="nowrap">{r.sale?.client_name || ''}</td>
-                  <td className="num"><b>{r.days_delinquent ?? ''}</b></td>
+                  <td className="num fm-declined"><b>{r.days_delinquent ?? ''}</b></td>
                   <td className="nowrap">{day(r.next_due_date)}</td>
                   <td className="num">{money(r.due_amount)}</td>
                   <td className="num">{money(r.total_due)}</td>
                   <td className="num">{r.payments_made ?? ''}</td>
                   <td className="nowrap">{r.payment_method}</td>
-                  <td>{r.decline_message}</td>
+                  <td className={r.decline_message ? 'fm-declined' : ''}>{r.decline_message}</td>
                   <td className="nowrap">{r.administrator}</td>
-                  <td className="nowrap">{r.final?.result_label || ''}{r.final?.source === 'file' && <span className="fm-file"> (file)</span>}</td>
+                  <td className={`nowrap ${fmTone(r.final?.result)}`}>{r.final?.result_label || ''}{r.final?.source === 'file' && <span className="fm-file"> (file)</span>}</td>
                 </tr>
               ))}
             </tbody>
