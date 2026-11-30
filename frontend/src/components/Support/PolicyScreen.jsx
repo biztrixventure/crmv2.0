@@ -256,7 +256,7 @@ export default function PolicyScreen({
             <div className="sx-group-lines">
               <div><b>{p.client_name || 'No client'}</b></div>
               <div>Sold {day(p.sale_date)}</div>
-              <div>{[p.company_name, p.reference_no].filter(Boolean).join(' - ')}</div>
+              <div>{[p.company_name, p.policy_number || p.reference_no].filter(Boolean).join(' - ')}</div>
             </div>
           </fieldset>
         </div>
@@ -336,6 +336,16 @@ export default function PolicyScreen({
               <Fld label="Chargeback Date" value={day(p.chargeback_date)} />
               <Fld label="Chargeback Amt" value={money(p.chargeback_amount)} cls="money" />
               <Fld label="Payment Note" value={p.payment_due_note} cls="wrap" span="span2" />
+              {/* From the client's uploaded reports (mig 361). */}
+              {data.delinquent && (
+                <Fld label="Delinquent" cls="wrap" span="span2"
+                  value={[`${data.delinquent.days_delinquent ?? '?'} days late`, data.delinquent.due_amount ? `due ${money(data.delinquent.due_amount)}` : '',
+                    data.delinquent.next_due_date ? `next due ${day(data.delinquent.next_due_date)}` : '', data.delinquent.decline_message].filter(Boolean).join(' - ')} />
+              )}
+              {(data.payments || []).length > 0 && (
+                <Fld label="Charges (report)" cls="wrap" span="span2"
+                  value={data.payments.map((t) => `${day(t.txn_date)} ${money(t.amount)} ${t.approval_status}${t.approval_status === 'APPROVED' ? '' : ` - ${t.decline_reason}`}`).join('\n')} />
+              )}
             </div>
           )}
 

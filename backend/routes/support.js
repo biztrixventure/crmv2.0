@@ -35,6 +35,7 @@ const logger = require('../utils/logger');
 const { getConfig, setConfig } = require('../utils/businessConfig');
 const { isDesignated } = require('../utils/moduleAccess');
 const fm = require('../utils/firstMonthly');
+const sr = require('../utils/supportReports');
 
 const router = express.Router();
 
@@ -238,6 +239,7 @@ router.get('/me', gate(async (req, res, access) => {
     can_assign: access.isReviewer,
     can_report: access.isViewer,
     can_colors: access.canColors,
+    can_upload: access.isReviewer,          // the client's payment reports (mig 361)
     manager: access.isManager,
     outcomes: OUTCOMES,
     actions: ACTIONS,
@@ -376,7 +378,7 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
     .from('sales').select(SALE_DETAIL_COLS).eq('id', req.params.saleId).maybeSingle();
   if (!mayTouchSale(sale, access)) return res.status(404).json({ error: 'Policy not found' });
 
-  const [casesRes, callsRes, eventsRes, othersRes, companyRes, tagsRes, fmRes] = await Promise.all([
+  const [casesRes, callsRes, eventsRes, othersRes, companyRes, tagsRes, fmRes, delRes, txnRes] = await Promise.all([
     supabaseAdmin.from('retention_cases').select('*').eq('sale_id', sale.id).order('created_at', { ascending: false }),
     supabaseAdmin.from('retention_calls').select('*').eq('sale_id', sale.id).order('called_at', { ascending: false }),
     supabaseAdmin.from('policy_events').select('id, event_type, at, actor_id, note').eq('sale_id', sale.id).order('at', { ascending: false }).limit(100),
@@ -388,7 +390,9 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
       ? supabaseAdmin.from('companies').select('name').eq('id', sale.company_id).maybeSingle()
       : Promise.resolve({ data: null }),
     supabaseAdmin.from('retention_tags').select('*').eq('sale_id', sale.id).order('created_at', { ascending: false }),
-    supabaseAdmin.from('first_monthly_steps').select('id, step, result, note, agent_id, done_at').eq('sale_id', sale.id),
+    supabaseAdmin.from('first_monthly_steps').select('*').eq('sale_id', sale.id),
+    supabaseAdmin.from('support_delinquency').select('*').eq('sale_id', sale.id).eq('is_current', true).limit(1),
+    supabaseAdmin.from('support_payment_txns').select('id, txn_date, amount, approval_status, decline_code, decline_reason, payments_made').eq('sale_id', sale.id).order('txn_date', { ascending: false }).limit(50),
   ]);
 
   const cases = casesRes.data || [];
@@ -428,6 +432,9 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
       step_label: x.step === 'final' ? '1st Monthly status' : (fm.FOLLOW_UPS.find(f => f.step === x.step)?.label || x.step),
     })),
     other_policies: (othersRes.data || []),
+    // From the client's uploaded reports (mig 361). Missing tables read as none.
+    delinquent: (delRes.data || [])[0] || null,
+    payments: txnRes.data || [],
     // Can THIS caller log a call right now, and if not, why.
     work: {
       can: access.canWork && (!live || live.agent_id === req.user.id),
@@ -667,6 +674,16 @@ router.get('/first-monthly', gate(async (req, res, access) => {
   } catch (e) { return res.status(500).json({ error: e.message }); }
   const names = await namesOf(rows.flatMap(r => fm.STEPS.map(k => r.steps[k].agent_id)));
   rows.forEach(r => fm.STEPS.forEach(k => { r.steps[k].agent_name = names[r.steps[k].agent_id] || null; }));
+  // Who is behind, according to the client's latest Delinquent report.
+  const lateBy = {};
+  const rowIds = rows.map(r => r.id);
+  for (let i = 0; i < rowIds.length; i += 200) {
+    const { data: late } = await supabaseAdmin.from('support_delinquency')
+      .select('sale_id, days_delinquent, due_amount, total_due, next_due_date, decline_message')
+      .eq('is_current', true).in('sale_id', rowIds.slice(i, i + 200));
+    (late || []).forEach(d => { lateBy[d.sale_id] = d; });
+  }
+  rows.forEach(r => { r.delinquent = lateBy[r.id] || null; });
   const due = rows.filter(r => r.needs_action);
   res.json({
     range: { date_from: from, date_to: to }, today, view,
@@ -699,9 +716,78 @@ router.post('/first-monthly/:saleId/steps', gate(async (req, res, access) => {
     reference_no: sale.policy_number || sale.reference_no,
     monthly_date: /^\d{4}-\d{2}-\d{2}$/.test(sale.monthly_date || '') ? sale.monthly_date : null,
     done_at: new Date().toISOString(),
+    // An agent's own entry replaces one that came from a report.
+    source: 'agent', upload_id: null,
   }, { onConflict: 'sale_id,step' }).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
   res.json({ step: { ...data, result_label: fm.labelOf(step, result) } });
+}));
+
+// ── The client's payment reports (mig 361) ──────────────────────────────────
+// POST /support/report-uploads { file_name, rows } -- the browser reads the
+// spreadsheet and posts its rows. Which report it is comes from the columns.
+// Admin, compliance and the support manager only; agents see the result.
+router.post('/report-uploads', gate(async (req, res, access) => {
+  if (!access.isReviewer) return res.status(403).json({ error: 'Only an admin, compliance or the support manager can upload a report' });
+  const raw = Array.isArray(req.body?.rows) ? req.body.rows : [];
+  if (!raw.length) return res.status(400).json({ error: 'The file has no rows' });
+  if (raw.length > sr.MAX_ROWS) return res.status(400).json({ error: `The file has more than ${sr.MAX_ROWS} rows. Split it and upload the parts.` });
+  const kind = sr.detectKind(raw);
+  if (!kind) {
+    return res.status(400).json({ error: 'This is not a Payment Transactions or a Delinquent report. It needs a "Policy Number" column and either "Approval Status" + "Transaction Date" or "DAYSDELINQUENT".' });
+  }
+  const rows = kind === 'payment' ? sr.parsePayment(raw) : sr.parseDelinquent(raw);
+  if (!rows.length) return res.status(400).json({ error: 'No row in the file has a policy number' });
+  const fileName = String(req.body?.file_name || '').slice(0, 200) || null;
+  try {
+    const upload = kind === 'payment'
+      ? await sr.applyPayment(rows, { fileName, userId: req.user.id })
+      : await sr.applyDelinquent(rows, { fileName, userId: req.user.id });
+    logger.info('SUPPORT', `report upload kind=${kind} rows=${rows.length} matched=${upload.matched} by=${req.user.id}`);
+    res.json({ upload });
+  } catch (e) {
+    logger.error('SUPPORT', 'report upload failed', e);
+    res.status(500).json({ error: e.message });
+  }
+}));
+
+// GET /support/report-uploads -- what was uploaded, by whom, and what matched.
+router.get('/report-uploads', gate(async (req, res, access) => {
+  if (!access.isViewer) return res.status(403).json({ error: 'Not available for your role' });
+  const { data, error } = await supabaseAdmin.from('support_report_uploads')
+    .select('*').order('uploaded_at', { ascending: false }).limit(60);
+  if (error) return res.status(500).json({ error: error.message });
+  const names = await namesOf((data || []).map(u => u.uploaded_by));
+  res.json({ uploads: (data || []).map(u => ({ ...u, uploaded_by_name: names[u.uploaded_by] || null })) });
+}));
+
+// GET /support/delinquent -- policies that are behind, per the latest report.
+// An agent gets their clients' only; a row whose policy number is not in the
+// CRM has no client, so only someone who sees every client is shown it.
+router.get('/delinquent', gate(async (req, res, access) => {
+  const { data, error } = await supabaseAdmin.from('support_delinquency')
+    .select('*').eq('is_current', true).order('days_delinquent', { ascending: false, nullsFirst: false }).limit(2000);
+  if (error) return res.status(500).json({ error: error.message });
+  const rows = data || [];
+  const saleIds = rows.map(r => r.sale_id).filter(Boolean);
+  const saleBy = {};
+  for (let i = 0; i < saleIds.length; i += 100) {
+    const { data: s } = await scopeSales(supabaseAdmin.from('sales').select(SALE_LIST_COLS), access).in('id', saleIds.slice(i, i + 100));
+    (s || []).forEach(x => { saleBy[x.id] = x; });
+  }
+  const finalBy = {};
+  const scoped = Object.keys(saleBy);
+  for (let i = 0; i < scoped.length; i += 200) {
+    const { data: st } = await supabaseAdmin.from('first_monthly_steps')
+      .select('sale_id, result, source, note').eq('step', 'final').in('sale_id', scoped.slice(i, i + 200));
+    (st || []).forEach(x => { finalBy[x.sale_id] = { ...x, result_label: fm.labelOf('final', x.result) }; });
+  }
+  const out = rows
+    .filter(r => (r.sale_id && saleBy[r.sale_id]) || (access.clients === null && !r.sale_id))
+    .map(r => ({ ...r, sale: saleBy[r.sale_id] || null, final: finalBy[r.sale_id] || null }));
+  const { data: last } = await supabaseAdmin.from('support_report_uploads')
+    .select('uploaded_at, file_name').eq('kind', 'delinquent').order('uploaded_at', { ascending: false }).limit(1);
+  res.json({ rows: out, total: out.length, last_upload: (last || [])[0] || null });
 }));
 
 // ── GET /support/reports -- per-agent numbers + the call log ────────────────
@@ -758,6 +844,7 @@ router.get('/reports', gate(async (req, res, access) => {
     if (c.action === 'guided') r.guided++;
   });
   fmSteps.forEach(x => {
+    if (!x.agent_id) return;                // filled from an uploaded report: nobody's work
     const r = row(x.agent_id);
     if (x.step === 'final') r.fm_closed++;
     else { r.fm_calls++; if (x.result === 'agreed') r.fm_agreed++; }

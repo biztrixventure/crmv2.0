@@ -191,5 +191,6 @@
 .sx-grid td.fm-done     { background: #d6f5d0; }
 .sx-grid td.fm-na       { color: #7a7a7a; font-style: italic; }
 .sx-grid td.fm-upcoming { color: #5a5a5a; }
+.fm-file { font-size: 11px; font-style: italic; color: #1c5fa8; font-weight: 400; }
 .fm-btn { background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-align: left; }
 .fm-btn:focus-visible { outline: 2px solid #1c5fa8; outline-offset: 1px; }

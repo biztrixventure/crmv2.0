@@ -21,6 +21,8 @@ import client from '../../api/client';
 import { logClientExport } from '../../utils/exportSpec';
 import PolicyScreen from './PolicyScreen';
 import FirstMonthly from './FirstMonthly';
+import Delinquent from './Delinquent';
+import ReportFiles from './ReportFiles';
 import SupportColorStyle from './supportColors';
 import SupportColorsEditor from './SupportColorsEditor';
 import { SortTh, useClientSort } from './sxSort';
@@ -34,6 +36,8 @@ const TABS = [
   ['report', 'Agent Report'],
   ['calls', 'Support & Retention'],
   ['first_monthly', 'First Monthly'],
+  ['delinquent', 'Delinquent'],
+  ['files', 'Report Files'],
   ['agents', 'Agents & Clients'],
 ];
 
@@ -103,7 +107,7 @@ export default function SupportReports() {
     if (!me) return;
     setLoading(true); setError('');
     try {
-      if (tab === 'colors' || tab === 'first_monthly') return;   // colours came with /me; First Monthly loads itself
+      if (['colors', 'first_monthly', 'delinquent', 'files'].includes(tab)) return;   // colours came with /me; the others load themselves
       if (tab === 'agents') await loadAgents();
       else await loadReport();
     } catch (e) {
@@ -313,6 +317,10 @@ export default function SupportReports() {
           {tab === 'first_monthly' && (
             <FirstMonthly me={me} canWork={false} onOpenSale={setOpenSale} onExport={exportCsv} />
           )}
+
+          {tab === 'delinquent' && <Delinquent onOpenSale={setOpenSale} onExport={exportCsv} />}
+
+          {tab === 'files' && <ReportFiles canUpload={!!me.can_upload} />}
 
           {tab === 'colors' && me.can_colors && (
             <SupportColorsEditor me={me} onSaved={(colors) => setMe((m) => ({ ...m, colors }))} />

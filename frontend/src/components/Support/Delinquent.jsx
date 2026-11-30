@@ -1,0 +1,116 @@
+// ============================================================================
+// Delinquent -- policies that are behind on payment (mig 361).
+//
+// The list is the client's latest Delinquent report, matched to CRM sales by
+// Policy Number. Nobody types it: an admin, compliance or the support manager
+// uploads the report (Support Reports -> Report Files) and it replaces the
+// previous list, so a customer who has paid drops off on the next upload.
+//
+// An agent sees their own clients' policies. Click the customer to open the
+// policy and log the call.
+// ============================================================================
+import { useState, useEffect, useCallback } from 'react';
+import { RefreshCw, Download } from 'lucide-react';
+import client from '../../api/client';
+import { SortTh, useClientSort } from './sxSort';
+import { day, dateTime, money, errText } from './supportFormat';
+
+export default function Delinquent({ onOpenSale, onExport }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const r = await client.get('support/delinquent');
+      setData(r.data);
+    } catch (e) { setData(null); setError(errText(e, 'Could not load the delinquent list.')); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const rows = useClientSort(data?.rows || [], {
+    policy: (r) => r.policy_number, customer: (r) => r.sale?.customer_name || r.customer_name,
+    phone: (r) => r.sale?.customer_phone, client: (r) => r.sale?.client_name,
+    days: (r) => r.days_delinquent, next_due: (r) => r.next_due_date, due: (r) => Number(r.due_amount) || 0,
+    total: (r) => Number(r.total_due) || 0, made: (r) => r.payments_made, method: (r) => r.payment_method,
+    reason: (r) => r.decline_message, admin: (r) => r.administrator, status: (r) => r.final?.result_label,
+  });
+  const th = { sort: rows.sort, onSort: rows.setSort };
+  const name = (r) => r.sale?.customer_name || r.customer_name || '(no name)';
+
+  const exportRows = () => onExport(
+    'delinquent.csv',
+    ['Policy #', 'Customer', 'CLI', 'Client', 'Days delinquent', 'Next due date', 'Current due', 'Total due', 'Payments made', 'Payment method', 'Decline message', 'Administrator', '1st Monthly Status'],
+    rows.sorted.map((r) => [r.policy_number, name(r), r.sale?.customer_phone || '', r.sale?.client_name || '', r.days_delinquent ?? '', day(r.next_due_date),
+      r.due_amount ?? '', r.total_due ?? '', r.payments_made ?? '', r.payment_method, r.decline_message, r.administrator, r.final?.result_label || '']),
+  );
+
+  return (
+    <>
+      <div className="sx-searchbar">
+        <b>Delinquent{data ? ` (${data.total})` : ''}</b>
+        <span>{data?.last_upload ? `From the report uploaded ${dateTime(data.last_upload.uploaded_at)}` : 'No delinquent report has been uploaded yet.'}</span>
+        <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
+        {onExport && data && (
+          <button type="button" className="sx-btn" disabled={!rows.sorted.length} onClick={exportRows}><Download size={14} /> Export</button>
+        )}
+      </div>
+      <div className="sx-body" style={{ paddingTop: 8 }}>
+        {error && <div className="sx-note bad">{error}</div>}
+        <div className="sx-hint" style={{ marginBottom: 6 }}>
+          These customers are behind on their payment, per the client&apos;s report. The list is replaced each time a new report is uploaded.
+        </div>
+        <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 300px)' }}>
+          <table className="sx-grid">
+            <thead>
+              <tr>
+                <SortTh label="Policy #" k="policy" {...th} />
+                <SortTh label="Customer" k="customer" {...th} />
+                <SortTh label="CLI" k="phone" {...th} />
+                <SortTh label="Client" k="client" {...th} />
+                <SortTh label="Days late" k="days" {...th} />
+                <SortTh label="Next due" k="next_due" {...th} />
+                <SortTh label="Due now" k="due" {...th} />
+                <SortTh label="Total due" k="total" {...th} />
+                <SortTh label="Paid" k="made" {...th} title="Payments made" />
+                <SortTh label="Method" k="method" {...th} />
+                <SortTh label="Decline message" k="reason" {...th} />
+                <SortTh label="Administrator" k="admin" {...th} />
+                <SortTh label="1st Monthly Status" k="status" {...th} />
+              </tr>
+            </thead>
+            <tbody>
+              {!loading && rows.sorted.length === 0 && (
+                <tr><td colSpan={13}><div className="sx-empty">Nobody is on the delinquent list.</div></td></tr>
+              )}
+              {rows.sorted.map((r) => (
+                <tr key={r.policy_number}>
+                  <td className="nowrap">{r.policy_number}</td>
+                  <td className="nowrap">
+                    {onOpenSale && r.sale
+                      ? <button type="button" className="sx-link" onClick={() => onOpenSale(r.sale.id)}>{name(r)}</button>
+                      : name(r)}
+                    {!r.sale && <span className="fm-file"> (not in CRM)</span>}
+                  </td>
+                  <td className="nowrap">{r.sale?.customer_phone || ''}</td>
+                  <td className="nowrap">{r.sale?.client_name || ''}</td>
+                  <td className="num"><b>{r.days_delinquent ?? ''}</b></td>
+                  <td className="nowrap">{day(r.next_due_date)}</td>
+                  <td className="num">{money(r.due_amount)}</td>
+                  <td className="num">{money(r.total_due)}</td>
+                  <td className="num">{r.payments_made ?? ''}</td>
+                  <td className="nowrap">{r.payment_method}</td>
+                  <td>{r.decline_message}</td>
+                  <td className="nowrap">{r.administrator}</td>
+                  <td className="nowrap">{r.final?.result_label || ''}{r.final?.source === 'file' && <span className="fm-file"> (file)</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  );
+}

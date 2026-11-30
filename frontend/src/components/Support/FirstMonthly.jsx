@@ -81,7 +81,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
     customer: (r) => r.customer_name, client: (r) => r.client_name, policy: (r) => r.policy_number || r.reference_no,
     status: (r) => saleStatus(r.status).label,
     fu1: (r) => cellText(r.steps.fu1), fu2: (r) => cellText(r.steps.fu2), fu3: (r) => cellText(r.steps.fu3),
-    final: (r) => cellText(r.steps.final),
+    final: (r) => cellText(r.steps.final), late: (r) => r.delinquent?.days_delinquent ?? -1,
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
 
@@ -106,12 +106,14 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
     `first-monthly_${data.range.date_from}_${data.range.date_to}.csv`,
     ['Policy date', '1st Monthly date', 'CLI', 'Customer', 'Client', 'Policy #', 'Status',
       'Follow up 1', 'Follow up 1 by', 'Follow up 2', 'Follow up 2 by', 'Follow up 3', 'Follow up 3 by',
-      '1st Monthly date Status', 'Status by', 'Notes'],
+      '1st Monthly date Status', 'Status by', 'Status from', 'Days delinquent', 'Notes'],
     rows.sorted.map((r) => [
       day(r.sale_date), day(r.monthly_date), r.customer_phone, r.customer_name, r.client_name,
       r.policy_number || r.reference_no, saleStatus(r.status).label,
       cellText(r.steps.fu1), r.steps.fu1.agent_name || '', cellText(r.steps.fu2), r.steps.fu2.agent_name || '',
       cellText(r.steps.fu3), r.steps.fu3.agent_name || '', cellText(r.steps.final), r.steps.final.agent_name || '',
+      r.steps.final.state === 'done' ? (r.steps.final.source === 'file' ? 'Uploaded report' : 'Agent') : '',
+      r.delinquent?.days_delinquent ?? '',
       STEP_KEYS.map((k) => (r.steps[k].note ? `${stepLabel(k)}: ${r.steps[k].note}` : '')).filter(Boolean).join(' | '),
     ]),
   );
@@ -149,6 +151,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
         <div className="sx-hint" style={{ marginBottom: 6 }}>
           Call 1 week, 3 days and 1 day before the first monthly payment. If the customer agrees, the later calls show N/A.
           After the payment date, set the 1st Monthly Status.{canWork ? ' Click a yellow box to log it.' : ''}
+          {' '}A status marked <b>(file)</b> came from the client&apos;s uploaded payment report.
         </div>
         <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 300px)' }}>
           <table className="sx-grid">
@@ -165,11 +168,12 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                 <SortTh label="Follow up 2" k="fu2" {...th} title="3 days before the first monthly" />
                 <SortTh label="Follow up 3" k="fu3" {...th} title="1 day before the first monthly" />
                 <SortTh label="1st Monthly Status" k="final" {...th} />
+                <SortTh label="Days late" k="late" {...th} title="Days delinquent, from the client's latest Delinquent report" />
               </tr>
             </thead>
             <tbody>
               {!loading && rows.sorted.length === 0 && (
-                <tr><td colSpan={11}><div className="sx-empty">
+                <tr><td colSpan={12}><div className="sx-empty">
                   {view === 'due' ? 'Nothing is due today. Open "All" to see every policy in the date range.' : 'No policies have their first monthly in this date range.'}
                 </div></td></tr>
               )}
@@ -190,8 +194,9 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                     <td className="nowrap">{st.tone === 'cancelled' ? 'Cancelled' : 'Open'}</td>
                     {STEP_KEYS.map((k) => {
                       const s = r.steps[k];
+                      const fromFile = s.state === 'done' && s.source === 'file';
                       const tip = s.state === 'done'
-                        ? [s.agent_name, dateTime(s.done_at), s.note].filter(Boolean).join(' - ')
+                        ? [fromFile ? 'From the uploaded report' : s.agent_name, dateTime(s.done_at), s.note].filter(Boolean).join(' - ')
                         : (s.due ? `${stepLabel(k)}: ${day(s.due)}` : '');
                       // A cancelled policy has nothing to log; everything else can be
                       // logged or corrected by an agent at any time.
@@ -201,9 +206,13 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                           {editable
                             ? <button type="button" className="fm-btn" onClick={() => openStep(r, k)}>{cellText(s)}</button>
                             : cellText(s)}
+                          {fromFile && <span className="fm-file"> (file)</span>}
                         </td>
                       );
                     })}
+                    <td className="num" title={r.delinquent ? [r.delinquent.decline_message, r.delinquent.due_amount ? `due ${r.delinquent.due_amount}` : ''].filter(Boolean).join(' - ') : ''}>
+                      {r.delinquent ? <b>{r.delinquent.days_delinquent ?? ''}</b> : ''}
+                    </td>
                   </tr>
                 );
               })}

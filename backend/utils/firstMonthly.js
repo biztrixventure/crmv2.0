@@ -39,19 +39,51 @@ const FU_RESULTS = [
   { key: 'wrong_number', label: 'Wrong number' },
   { key: 'other',        label: 'Other' },
 ];
-// What happened to the first monthly payment itself.
+// What happened to the first monthly payment itself. These are the payment
+// processor's own words, taken from the client's Payment Transactions and
+// Delinquent reports (mig 361), so a status set by hand and one filled from an
+// uploaded report read the same. `match` is how a report's "Decline Reason" /
+// "Decline Message" finds its key (lowercased, starts-with).
 const FINAL_STATUSES = [
-  { key: 'file_closed',  label: 'File closed' },
-  { key: 'authorized',   label: 'Authorized / Paid' },
-  { key: 'insufficient', label: 'Insufficient funds' },
-  { key: 'declined',     label: 'Card declined' },
-  { key: 'rescheduled',  label: 'Payment rescheduled' },
-  { key: 'cancelled',    label: 'Customer cancelled' },
-  { key: 'no_response',  label: 'No response' },
-  { key: 'other',        label: 'Other' },
+  { key: 'approved',               label: 'Approved' },
+  { key: 'insufficient_funds',     label: 'Declined - Insufficient Funds',  match: 'insufficient funds' },
+  { key: 'suspected_fraud',        label: 'Declined - Suspected Fraud',     match: 'suspected fraud' },
+  { key: 'lost_stolen_card',       label: 'Declined - Lost/Stolen Card',    match: 'lost/stolen card' },
+  { key: 'lifecycle',              label: 'Declined - Lifecycle',           match: 'lifecycle' },
+  { key: 'hard_decline',           label: 'Declined - Hard Decline',        match: 'hard decline' },
+  { key: 'generic_decline',        label: 'Declined - Generic Decline',     match: 'generic decline' },
+  { key: 'do_not_honor',           label: 'Declined - Do Not Honor',        match: 'do not honor' },
+  { key: 'invalid_account_number', label: 'Declined - Invalid Account Number', match: 'invalid account number' },
+  { key: 'restricted_card',        label: 'Declined - Restricted Card',     match: 'restricted card' },
+  { key: 'pick_up_card',           label: 'Declined - Pick Up Card',        match: 'pick up card' },
+  { key: 'account_closed',         label: 'Declined - Account Closed',      match: 'the account was closed' },
+  { key: 'recurring_stopped',      label: 'Declined - Customer Stopped Recurring Payment', match: 'cardholder requested' },
+  { key: 'refund_request',         label: 'Refund Request',                 match: 'refund request' },
+  { key: 'other',                  label: 'Other' },
 ];
+// The list before mig 361. No longer offered, but a status already saved with
+// one of these keys must keep its wording.
+const LEGACY_FINAL = {
+  file_closed: 'File closed', authorized: 'Authorized / Paid', insufficient: 'Insufficient funds',
+  declined: 'Card declined', rescheduled: 'Payment rescheduled', cancelled: 'Customer cancelled',
+  no_response: 'No response',
+};
+// The payment went through: nobody needs to be called about it any more.
+const PAID_KEYS = ['approved', 'authorized'];
 const labelOf = (step, key) =>
-  ((step === 'final' ? FINAL_STATUSES : FU_RESULTS).find(r => r.key === key) || {}).label || key;
+  ((step === 'final' ? FINAL_STATUSES : FU_RESULTS).find(r => r.key === key) || {}).label
+  || (step === 'final' && LEGACY_FINAL[key]) || key;
+
+// A report row -> a 1st Monthly Status key. Approved wins on the status word;
+// a decline is named by its reason; a reason this list does not know is
+// 'other' (the caller keeps the processor's own text in the note).
+function finalKeyFromFile(approvalStatus, reason) {
+  const st = String(approvalStatus || '').trim().toLowerCase();
+  const why = String(reason || '').trim().toLowerCase();
+  if (st === 'approved' || (!st && why === 'approved')) return 'approved';
+  const hit = FINAL_STATUSES.find(s => s.match && why.startsWith(s.match));
+  return hit ? hit.key : 'other';
+}
 const validResult = (step, key) =>
   (step === 'final' ? FINAL_STATUSES : FU_RESULTS).some(r => r.key === key);
 
@@ -83,7 +115,9 @@ function stepStates(monthlyDate, done, today, saleStatus) {
     return out;
   }
   const cancelled = CANCELLED.includes(saleStatus);
-  let agreed = false;
+  // A payment already approved (by hand or from an uploaded report) makes the
+  // calls that were still to come pointless.
+  let agreed = PAID_KEYS.includes(done.final?.result);
   FOLLOW_UPS.forEach((f, i) => {
     const due = addDays(monthlyDate, -f.days);
     const next = FOLLOW_UPS[i + 1];
@@ -138,7 +172,7 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
   const ids = rows.map(r => r.id);
   for (let i = 0; i < ids.length; i += 200) {
     const { data, error } = await supabaseAdmin.from('first_monthly_steps')
-      .select('id, sale_id, step, result, note, agent_id, done_at').in('sale_id', ids.slice(i, i + 200));
+      .select('*').in('sale_id', ids.slice(i, i + 200));
     if (error) throw new Error(error.message);
     (data || []).forEach(s => { (stepsBy[s.sale_id] = stepsBy[s.sale_id] || {})[s.step] = s; });
   }
@@ -156,6 +190,8 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
         note: d?.note || null,
         agent_id: d?.agent_id || null,
         done_at: d?.done_at || null,
+        // 'file' = filled from an uploaded report, not typed by an agent.
+        source: d ? (d.source || 'agent') : null,
       };
     });
     return { ...r, steps, needs_action: needsAction(states) };
@@ -163,6 +199,6 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
 }
 
 module.exports = {
-  FOLLOW_UPS, STEPS, FU_RESULTS, FINAL_STATUSES, LIST_STATUSES,
-  labelOf, validResult, addDays, stepStates, needsAction, listFirstMonthly,
+  FOLLOW_UPS, STEPS, FU_RESULTS, FINAL_STATUSES, LIST_STATUSES, PAID_KEYS,
+  labelOf, validResult, finalKeyFromFile, addDays, stepStates, needsAction, listFirstMonthly,
 };

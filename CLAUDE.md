@@ -1444,3 +1444,53 @@ seeing the details they got wrong on an approved sale (reported 2026-11-29).
   no-op `UPDATE sales SET customer_name = customer_name WHERE id = ...`) syncs it.
 - `apply_migration` was declined; `CREATE OR REPLACE TRIGGER` through
   `execute_sql` went through (no DROP).
+
+### Support desk: the client's payment reports, uploaded (mig 361, applied 2026-12-01)
+The client's payment processor sends two spreadsheets -- **Payment Transactions**
+(one row per charge: APPROVED / DECLINED + decline code and reason) and
+**Delinquent** (one row per policy that is behind). Both are joined to a sale by
+the CLIENT's **Policy Number** = `sales.policy_number`, a GENERATED column over
+`form_data->>'PolicyNumber'` (form field added 2026-11; 327 of 391 Alyson Aw
+sales carried one on 2026-12-01). The CRM's own `reference_no` is a different
+number and never matches a report.
+- Upload = Support Reports -> **Report Files** (`ReportFiles.jsx`,
+  `POST /support/report-uploads`), reviewers only (superadmin / compliance /
+  support manager). The browser reads the file and posts rows; **the server
+  names the report from its COLUMNS** (`detectKind`), never from the file name.
+  History in `support_report_uploads` (who, matched, policy numbers not in CRM).
+- **1st Monthly Status options ARE the processor's words** (`FINAL_STATUSES` in
+  `utils/firstMonthly.js`): Approved + one per decline reason, each with a
+  `match` prefix that `finalKeyFromFile()` uses. The pre-361 keys
+  (`authorized`, `file_closed`, ...) are in `LEGACY_FINAL`: labelled, no longer
+  offered, no longer valid for a new entry. A new decline reason in a report
+  lands as `other` with the processor's text in the note -- add it to the list.
+- **A payment upload fills the status**, `first_monthly_steps.source='file'`,
+  `agent_id` NULL (so it is nobody's work in the Agent Report -- `/reports`
+  skips a NULL agent). Rules in `firstMonthlyVerdict()` / `applyPayment()`:
+  only first-payment rows (Payments Made <= 1); any APPROVED wins, else the
+  latest decline; the verdict is read from EVERY stored charge of the policy,
+  not just this file's. **A status an agent set by hand is kept -- unless the
+  report says Approved.** An agent editing a file status makes it `agent`.
+- `PAID_KEYS` final => the follow-ups still to come are N/A (`stepStates`).
+- Charges live in `support_payment_txns`; the same file twice adds nothing
+  (unique on policy, date, amount, status, decline code).
+- **A delinquent upload REPLACES its seller's list** (`support_delinquency`,
+  one row per policy, `is_current`): a policy missing from the new report is no
+  longer delinquent. Scoped per `seller` ("Selling Agent" column), so one
+  client's report cannot clear another's.
+- Screens: **Delinquent** tab on the agent desk and in Support Reports
+  (`Delinquent.jsx`, `GET /support/delinquent`, client-scoped like the rest; a
+  row whose policy number is not in the CRM shows only to someone who sees
+  every client); First Monthly gained a "Days late" column and the `(file)`
+  mark; the policy screen's Payments tab lists the charges and the delinquency.
+- **No card digits are stored.** "Credit Card Last4" is dropped in the browser
+  before sending and again by the parser (see the card vault, mig 350).
+- The support desk still never changes a sale (mig 357).
+- Tested 2026-12-01: 21 checks (both real files parsed read-only; the write
+  path on one policy, cleaned up) + `utils/supportReports.test.js`. NOT clicked
+  through in a browser. The two real reports were NOT uploaded by the build.
+- Reported the same day, NOT reproduced: "a James Mtm policy shows to an Alyson
+  Aw support agent". Every `/support` list filters `client_name IN (clients)`;
+  the desk's own queries run for `['Alyson Aw']` return only Alyson Aw rows and
+  0 rows for that reference. A support MANAGER, compliance and superadmin see
+  every client by design (mig 358).
