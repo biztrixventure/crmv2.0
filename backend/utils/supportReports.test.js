@@ -25,14 +25,21 @@ describe('dates', () => {
 });
 
 describe('parsing', () => {
-  test('payment row: trimmed, typed, card digits never kept', () => {
+  test('payment row: trimmed, typed, last four digits kept', () => {
     const [r] = sr.parsePayment([{
       'Policy Number': ' aabcp000089 ', 'Account Number': '\t20261030368845', 'Payment Amount': '$1,144.38',
       'Transaction Date': '2026-11-27', 'Approval Status': 'declined', 'Decline Code': 110, 'Decline Reason': 'Insufficient Funds',
       'Credit Card Last4': '0394', 'Payments Made': '0',
     }]);
     expect(r).toMatchObject({ policy_number: 'AABCP000089', account_number: '20261030368845', amount: 1144.38, txn_date: '2026-11-27', approval_status: 'DECLINED', decline_code: '110', payments_made: 0 });
-    expect(JSON.stringify(r)).not.toContain('0394');
+    expect(r.card_last4).toBe('0394');
+  });
+  test('a spreadsheet number is padded back to four; a full card number is refused', () => {
+    const one = (v) => sr.parsePayment([{ 'Policy Number': 'A', 'Transaction Date': '2026-11-27', 'Credit Card Last4': v }])[0].card_last4;
+    expect(one(394)).toBe('0394');
+    expect(one('')).toBe('');
+    expect(one('4111111111111111')).toBe('');
+    expect(one('41111')).toBe('');
   });
   test('a row with no policy number or no date is dropped', () => {
     expect(sr.parsePayment([{ 'Policy Number': '', 'Transaction Date': '2026-11-27' }, { 'Policy Number': 'A', 'Transaction Date': '' }])).toHaveLength(0);

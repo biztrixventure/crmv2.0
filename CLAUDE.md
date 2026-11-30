@@ -1483,8 +1483,15 @@ number and never matches a report.
   row whose policy number is not in the CRM shows only to someone who sees
   every client); First Monthly gained a "Days late" column and the `(file)`
   mark; the policy screen's Payments tab lists the charges and the delinquency.
-- **No card digits are stored.** "Credit Card Last4" is dropped in the browser
-  before sending and again by the parser (see the card vault, mig 350).
+- **Only the card's LAST FOUR digits are stored** (mig 362, `card_last4`, CHECK
+  0-4 digits; `last4()` refuses anything longer). The operator asked for them:
+  a declined charge is useless to an agent who cannot say WHICH card. A CVV /
+  expiry / card-number column is still dropped in the browser (see mig 350).
+- **The policy's History shows each charge** (`PolicyScreen` timeline, kind
+  `pay`, filter "Payments (report)"): amount, card ending, Approved / Declined
+  pill, and the decline REASON + code in Notes; plus one Delinquent row. A
+  charge has a DAY, not a time -- `dayOnly` prints it with `day()`, because
+  `dateTime()` on a bare date shows the evening before in US Eastern.
 - The support desk still never changes a sale (mig 357).
 - Tested 2026-12-01: 21 checks (both real files parsed read-only; the write
   path on one policy, cleaned up) + `utils/supportReports.test.js`. NOT clicked

@@ -102,6 +102,27 @@ export default function PolicyScreen({
       id: `fm-${x.id}`, at: x.done_at, kind: 'fm', type: 'First Monthly', who: x.agent_name,
       what: `${x.step_label}: ${x.result_label}`, detail: x.note,
     }));
+    // Charges from the client's uploaded Payment Transactions report (mig 361):
+    // approved or declined, WHY, and which card. A charge has a day, not a time.
+    (data.payments || []).forEach((t) => {
+      const ok = t.approval_status === 'APPROVED';
+      rows.push({
+        id: `pay-${t.id}`, at: t.txn_date, dayOnly: true, kind: 'pay', type: 'Payment', who: 'Report file',
+        what: [money(t.amount), t.card_last4 && `card ending ${t.card_last4}`].filter(Boolean).join(' - '),
+        detail: ok ? 'Payment approved' : `Reason: ${t.decline_reason || 'not given'}${t.decline_code ? ` (code ${t.decline_code})` : ''}`,
+        pill: ok ? ['cs-saved', 'Approved'] : ['cs-lost', pretty(String(t.approval_status || 'declined').toLowerCase())],
+      });
+    });
+    if (data.delinquent) {
+      const d = data.delinquent;
+      rows.push({
+        id: 'delinquent', at: d.updated_at, kind: 'pay', type: 'Payment', who: 'Report file',
+        what: `Delinquent: ${d.days_delinquent ?? '?'} days late`,
+        detail: [d.decline_message && `Reason: ${d.decline_message}${d.decline_code ? ` (code ${d.decline_code})` : ''}`,
+          d.due_amount && `due ${money(d.due_amount)}`, d.next_due_date && `next due ${day(d.next_due_date)}`].filter(Boolean).join(' - '),
+        pill: ['cs-lost', 'Delinquent'],
+      });
+    }
     (data.history || []).forEach((h) => rows.push({
       id: `ev-${h.id}`, at: h.at, kind: 'policy', type: 'Policy', who: h.actor_name, what: pretty(h.event_type), detail: h.note,
     }));
@@ -178,7 +199,7 @@ export default function PolicyScreen({
     ['history', `History (${timeline.length})`],
     ['payments', 'Payments'],
   ];
-  const KINDS = [['', 'Everything'], ['call', 'Calls'], ['tag', 'Tags'], ['status', 'Saved / Not Saved'], ['fm', 'First Monthly'], ['policy', 'Policy events']];
+  const KINDS = [['', 'Everything'], ['call', 'Calls'], ['tag', 'Tags'], ['status', 'Saved / Not Saved'], ['fm', 'First Monthly'], ['pay', 'Payments (report)'], ['policy', 'Policy events']];
 
   return (
     <>
@@ -344,7 +365,7 @@ export default function PolicyScreen({
               )}
               {(data.payments || []).length > 0 && (
                 <Fld label="Charges (report)" cls="wrap" span="span2"
-                  value={data.payments.map((t) => `${day(t.txn_date)} ${money(t.amount)} ${t.approval_status}${t.approval_status === 'APPROVED' ? '' : ` - ${t.decline_reason}`}`).join('\n')} />
+                  value={data.payments.map((t) => `${day(t.txn_date)} ${money(t.amount)} ${t.approval_status}${t.approval_status === 'APPROVED' ? '' : ` - ${t.decline_reason}`}${t.card_last4 ? ` - card ending ${t.card_last4}` : ''}`).join('\n')} />
               )}
             </div>
           )}
@@ -356,7 +377,7 @@ export default function PolicyScreen({
                 <select id="sx-hist-kind" className="sx-select" style={{ width: 200 }} value={kind} onChange={(e) => setKind(e.target.value)}>
                   {KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                 </select>
-                <span className="sx-hint">Calls, closer tags, saved / not saved and policy events. Newest first. Times are US Eastern.</span>
+                <span className="sx-hint">Calls, closer tags, saved / not saved, payments from the uploaded report and policy events. Newest first. Times are US Eastern.</span>
               </div>
               {history.sorted.length === 0
                 ? (
@@ -379,7 +400,7 @@ export default function PolicyScreen({
                       <tbody>
                         {history.sorted.map((h) => (
                           <tr key={h.id} className={h.cls || ''}>
-                            <td className="nowrap">{dateTime(h.at)}</td>
+                            <td className="nowrap">{h.dayOnly ? day(h.at) : dateTime(h.at)}</td>
                             <td className="nowrap">{h.type}</td>
                             <td className="nowrap">{h.who}</td>
                             <td className="nowrap">{h.what}{h.pill && <> <span className={`sx-pill ${h.pill[0]}`}>{h.pill[1]}</span></>}</td>

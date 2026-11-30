@@ -392,7 +392,7 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
     supabaseAdmin.from('retention_tags').select('*').eq('sale_id', sale.id).order('created_at', { ascending: false }),
     supabaseAdmin.from('first_monthly_steps').select('*').eq('sale_id', sale.id),
     supabaseAdmin.from('support_delinquency').select('*').eq('sale_id', sale.id).eq('is_current', true).limit(1),
-    supabaseAdmin.from('support_payment_txns').select('id, txn_date, amount, approval_status, decline_code, decline_reason, payments_made').eq('sale_id', sale.id).order('txn_date', { ascending: false }).limit(50),
+    supabaseAdmin.from('support_payment_txns').select('id, txn_date, amount, approval_status, decline_code, decline_reason, payments_made, payment_type, card_last4, created_at').eq('sale_id', sale.id).order('txn_date', { ascending: false }).limit(50),
   ]);
 
   const cases = casesRes.data || [];

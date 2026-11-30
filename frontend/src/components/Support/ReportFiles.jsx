@@ -8,8 +8,9 @@
 //
 // The browser reads the file and posts its rows; the SERVER decides which
 // report it is from the columns, so a wrongly named file cannot be filed as
-// the other kind. Card numbers never leave this page: the "Credit Card Last4"
-// column is removed before anything is sent.
+// the other kind. The card's last four digits are sent (the agent needs to say
+// which card was declined); a CVV or expiry column, if a report ever has one,
+// is removed before anything leaves this page.
 // ============================================================================
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Upload, RefreshCw } from 'lucide-react';
@@ -17,7 +18,7 @@ import client from '../../api/client';
 import { dateTime, errText } from './supportFormat';
 
 const KIND_LABEL = { payment: 'Payment Transactions', delinquent: 'Delinquent' };
-const DROP = /credit\s*card|card\s*last|cvv|expir/i;
+const DROP = /cvv|cvc|expir|card\s*number/i;
 
 // Same test the server runs, only to tell the person what they picked.
 const guessKind = (rows) => {

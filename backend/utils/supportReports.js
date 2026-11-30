@@ -40,6 +40,14 @@ const num = (v) => {
   return Number(s);
 };
 const int = (v) => { const n = num(v); return n === null ? null : Math.trunc(n); };
+// The card's LAST FOUR digits, so an agent can tell the customer which card was
+// declined (mig 362). A spreadsheet reads "0394" as the number 394, so short
+// values are padded back. Anything longer than four digits is refused outright:
+// a full card number must never be stored, whatever the report puts there.
+const last4 = (v) => {
+  const d = String(v ?? '').replace(/\D/g, '');
+  return d && d.length <= 4 ? d.padStart(4, '0') : '';
+};
 
 // Any of the shapes a spreadsheet date arrives in -> 'YYYY-MM-DD', or null.
 // The reports write a wall-clock day ("2026-11-27 02:00:00.000"); the day is
@@ -86,6 +94,7 @@ function parsePayment(rows) {
       decline_code: text(r.declinecode, 20),
       decline_reason: text(r.declinereason, 200),
       payments_made: int(r.paymentsmade),
+      card_last4: last4(r.creditcardlast4),
     });
   });
   return out;
@@ -132,7 +141,8 @@ function firstMonthlyVerdict(txns) {
   const result = fm.finalKeyFromFile(t.approval_status, t.decline_reason);
   const money = Number.isFinite(Number(t.amount)) ? `$${Number(t.amount).toFixed(2)}` : '';
   const why = result === 'approved' ? 'Approved' : [t.decline_code, t.decline_reason].filter(Boolean).join(' ') || t.approval_status;
-  return { result, txn: t, note: `From report: ${why}${money ? `, ${money}` : ''} on ${t.txn_date}` };
+  const card = t.card_last4 ? `, card ending ${t.card_last4}` : '';
+  return { result, txn: t, note: `From report: ${why}${money ? `, ${money}` : ''} on ${t.txn_date}${card}` };
 }
 
 const chunk = (arr, n) => { const o = []; for (let i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; };
@@ -176,7 +186,7 @@ async function applyPayment(rows, { fileName, userId }) {
   const txnsBy = {};
   for (const part of chunk(matched, 150)) {
     const { data, error } = await supabaseAdmin.from('support_payment_txns')
-      .select('policy_number, txn_date, amount, approval_status, decline_code, decline_reason, payments_made').in('policy_number', part);
+      .select('policy_number, txn_date, amount, approval_status, decline_code, decline_reason, payments_made, card_last4').in('policy_number', part);
     if (error) throw new Error(error.message);
     (data || []).forEach(t => { (txnsBy[t.policy_number] = txnsBy[t.policy_number] || []).push(t); });
   }
