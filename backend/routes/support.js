@@ -736,6 +736,13 @@ router.post('/report-uploads', gate(async (req, res, access) => {
   if (!kind) {
     return res.status(400).json({ error: 'This is not a Payment Transactions or a Delinquent report. It needs a "Policy Number" column and either "Approval Status" + "Transaction Date" or "DAYSDELINQUENT".' });
   }
+  // Each report has its own upload box. A file sent from the other box is
+  // refused, so a Delinquent report can never be filed as payments (or back).
+  const LABEL = { payment: 'Payment Transactions', delinquent: 'Delinquent' };
+  const want = String(req.body?.kind || '');
+  if (LABEL[want] && want !== kind) {
+    return res.status(400).json({ error: `This file is a ${LABEL[kind]} report. Upload it in the ${LABEL[kind]} box.`, code: 'WRONG_BOX' });
+  }
   const rows = kind === 'payment' ? sr.parsePayment(raw) : sr.parseDelinquent(raw);
   if (!rows.length) return res.status(400).json({ error: 'No row in the file has a policy number' });
   const fileName = String(req.body?.file_name || '').slice(0, 200) || null;
@@ -744,7 +751,8 @@ router.post('/report-uploads', gate(async (req, res, access) => {
       ? await sr.applyPayment(rows, { fileName, userId: req.user.id })
       : await sr.applyDelinquent(rows, { fileName, userId: req.user.id });
     logger.info('SUPPORT', `report upload kind=${kind} rows=${rows.length} matched=${upload.matched} by=${req.user.id}`);
-    res.json({ upload });
+    const { undo_data: _big, ...slim } = upload;
+    res.json({ upload: slim });
   } catch (e) {
     logger.error('SUPPORT', 'report upload failed', e);
     res.status(500).json({ error: e.message });
@@ -757,8 +765,36 @@ router.get('/report-uploads', gate(async (req, res, access) => {
   const { data, error } = await supabaseAdmin.from('support_report_uploads')
     .select('*').order('uploaded_at', { ascending: false }).limit(60);
   if (error) return res.status(500).json({ error: error.message });
-  const names = await namesOf((data || []).map(u => u.uploaded_by));
-  res.json({ uploads: (data || []).map(u => ({ ...u, uploaded_by_name: names[u.uploaded_by] || null })) });
+  const names = await namesOf((data || []).flatMap(u => [u.uploaded_by, u.undone_by]));
+  // A delinquent list can only be undone while it is still its seller's newest.
+  const newestDel = {};
+  (data || []).forEach(u => { if (u.kind === 'delinquent' && !u.undone_at && !newestDel[u.seller || '']) newestDel[u.seller || ''] = u.id; });
+  res.json({
+    uploads: (data || []).map(({ undo_data: _big, ...u }) => ({
+      ...u,
+      uploaded_by_name: names[u.uploaded_by] || null,
+      undone_by_name: names[u.undone_by] || null,
+      can_undo: access.isReviewer && !u.undone_at && (u.kind === 'payment' || newestDel[u.seller || ''] === u.id),
+    })),
+  });
+}));
+
+// POST /support/report-uploads/:id/undo -- take one upload back out.
+// Its charges and the statuses it set are removed, a status an agent had set
+// before it comes back, and a delinquent list goes back to the one before.
+// The upload row stays in the history, marked undone.
+router.post('/report-uploads/:id/undo', gate(async (req, res, access) => {
+  if (!access.isReviewer) return res.status(403).json({ error: 'Only an admin, compliance or the support manager can undo an upload' });
+  if (!safeUuid(req.params.id)) return res.status(404).json({ error: 'Upload not found' });
+  try {
+    const { undo_data: _big, ...upload } = await sr.undoUpload(req.params.id, req.user.id);
+    logger.info('SUPPORT', `report upload undone id=${upload.id} kind=${upload.kind} by=${req.user.id}`);
+    res.json({ upload });
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ error: e.message });
+    logger.error('SUPPORT', 'report undo failed', e);
+    res.status(500).json({ error: e.message });
+  }
 }));
 
 // GET /support/delinquent -- policies that are behind, per the latest report.
@@ -786,7 +822,7 @@ router.get('/delinquent', gate(async (req, res, access) => {
     .filter(r => (r.sale_id && saleBy[r.sale_id]) || (access.clients === null && !r.sale_id))
     .map(r => ({ ...r, sale: saleBy[r.sale_id] || null, final: finalBy[r.sale_id] || null }));
   const { data: last } = await supabaseAdmin.from('support_report_uploads')
-    .select('uploaded_at, file_name').eq('kind', 'delinquent').order('uploaded_at', { ascending: false }).limit(1);
+    .select('uploaded_at, file_name').eq('kind', 'delinquent').is('undone_at', null).order('uploaded_at', { ascending: false }).limit(1);
   res.json({ rows: out, total: out.length, last_upload: (last || [])[0] || null });
 }));
 

@@ -1501,3 +1501,29 @@ number and never matches a report.
   the desk's own queries run for `['Alyson Aw']` return only Alyson Aw rows and
   0 rows for that reference. A support MANAGER, compliance and superadmin see
   every client by design (mig 358).
+
+### Report uploads: one box per report, and an undo (mig 363, applied 2026-12-01)
+- **Report Files has TWO boxes** (`BOXES` in `ReportFiles.jsx`): Payment
+  Transactions and Delinquent. Each takes only its own report. The browser
+  refuses the wrong file naming the box it belongs in, and the server refuses
+  it again (`kind` in the body vs `detectKind`, 400 `WRONG_BOX`). The first
+  build had one "Choose a report file" button and the operator could not tell
+  where each file went.
+- **Undo** = `POST /support/report-uploads/:id/undo` -> `undoUpload()` in
+  `utils/supportReports.js`, reviewers only. The upload row is never deleted:
+  it is stamped `undone_at` / `undone_by` and stays in the history, struck out.
+- What an upload overwrote is saved ON the upload row at upload time
+  (`undo_data`), because nothing else remembers it:
+  `replaced_steps` = the agent-set statuses an Approved overrode;
+  `replaced_rows` = the seller's delinquent list as it stood before.
+  `undo_data` is stripped from every API answer (it holds whole rows).
+- **Payment undo**: the charges this upload ADDED are deleted; then each status
+  it wrote (`upload_id` = it AND still `source='file'`) becomes, in order: the
+  agent's own status it overrode, else the verdict of the charges that REMAIN
+  (an earlier report's), else nothing (row deleted). A status an agent has
+  edited since is `source='agent'` and is not touched.
+- **Delinquent undo: only the seller's NEWEST list** (409 otherwise, and
+  `can_undo` on the list says so). An older list has already been replaced;
+  bringing it back would bury the newer report.
+- Tested 2026-12-01: 30 checks on one policy and a test seller, cleaned up.
+  NOT clicked through in a browser.

@@ -13,11 +13,22 @@
 // is removed before anything leaves this page.
 // ============================================================================
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Upload, RefreshCw } from 'lucide-react';
+import { Upload, RefreshCw, Undo2 } from 'lucide-react';
+import SxDialog from './SxDialog';
 import client from '../../api/client';
 import { dateTime, errText } from './supportFormat';
 
 const KIND_LABEL = { payment: 'Payment Transactions', delinquent: 'Delinquent' };
+// ONE BOX PER REPORT. Each box takes only its own report: the wrong file is
+// refused here with the name of the box it belongs in, and again by the server.
+const BOXES = [
+  { kind: 'payment', title: '1. Payment Transactions report',
+    does: 'Sets each policy\'s 1st Monthly Status (Approved, or the decline reason) and adds the charges to the policy History.',
+    cols: 'Has the columns: Approval Status, Decline Reason, Transaction Date.' },
+  { kind: 'delinquent', title: '2. Delinquent report',
+    does: 'Replaces the Delinquent list: customers who are behind, days late and amount due.',
+    cols: 'Has the columns: DAYSDELINQUENT, NextDueDate, Decline Message.' },
+];
 const DROP = /cvv|cvc|expir|card\s*number/i;
 
 // Same test the server runs, only to tell the person what they picked.
@@ -36,7 +47,9 @@ export default function ReportFiles({ canUpload }) {
   const [picked, setPicked] = useState(null);      // { name, rows, kind }
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
-  const fileRef = useRef(null);
+  const [undo, setUndo] = useState(null);          // the upload being undone
+  const [undone, setUndone] = useState(null);
+  const fileRefs = useRef({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,7 +61,7 @@ export default function ReportFiles({ canUpload }) {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const onFile = async (e) => {
+  const onFile = async (e, want) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -64,6 +77,10 @@ export default function ReportFiles({ canUpload }) {
         setError('This is not a Payment Transactions or a Delinquent report. It needs a "Policy Number" column and either "Approval Status" or "DAYSDELINQUENT".');
         return;
       }
+      if (kind !== want) {
+        setError(`"${file.name}" is a ${KIND_LABEL[kind]} report. Upload it in the ${KIND_LABEL[kind]} box, not the ${KIND_LABEL[want]} box.`);
+        return;
+      }
       setPicked({ name: file.name, rows, kind });
     } catch (err) {
       setError(`Could not read that file: ${err.message}`);
@@ -73,11 +90,21 @@ export default function ReportFiles({ canUpload }) {
   const send = async () => {
     setBusy(true); setError('');
     try {
-      const r = await client.post('support/report-uploads', { file_name: picked.name, rows: picked.rows });
+      const r = await client.post('support/report-uploads', { kind: picked.kind, file_name: picked.name, rows: picked.rows });
       setDone(r.data.upload);
       setPicked(null);
       await load();
     } catch (e) { setError(errText(e, 'The upload failed.')); }
+    finally { setBusy(false); }
+  };
+
+  const doUndo = async () => {
+    setBusy(true); setError('');
+    try {
+      const r = await client.post(`support/report-uploads/${undo.id}/undo`);
+      setUndone(r.data.upload); setDone(null); setUndo(null);
+      await load();
+    } catch (e) { setError(errText(e, 'The undo failed.')); setUndo(null); }
     finally { setBusy(false); }
   };
 
@@ -88,20 +115,36 @@ export default function ReportFiles({ canUpload }) {
       {canUpload && (
         <>
           <div className="sx-hint" style={{ marginBottom: 8 }}>
-            Upload the client&apos;s <b>Payment Transactions</b> report or <b>Delinquent</b> report (.xlsx or .csv). Policies are matched by
-            <b> Policy Number</b>. A payment report fills the <b>1st Monthly Status</b>; a delinquent report replaces the Delinquent list.
-            Support agents see the result marked <b>(file)</b>.
+            Each report has its own box below (.xlsx or .csv). Policies are matched by <b>Policy Number</b>.
+            A file put in the wrong box is refused. Support agents see the result marked <b>(file)</b>.
           </div>
-          <div className="sx-searchbar" style={{ marginBottom: 8 }}>
-            <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" onChange={onFile} style={{ display: 'none' }} />
-            <button type="button" className="sx-btn" disabled={busy} onClick={() => fileRef.current?.click()}><Upload size={14} /> Choose a report file</button>
-            {picked && (
-              <>
-                <span><b>{picked.name}</b> - {KIND_LABEL[picked.kind]} report, {picked.rows.length.toLocaleString()} rows</span>
-                <button type="button" className="sx-btn sx-btn-go" disabled={busy} onClick={send}>{busy ? 'Uploading...' : 'Upload'}</button>
-                <button type="button" className="sx-btn" disabled={busy} onClick={() => setPicked(null)}>Cancel</button>
-              </>
-            )}
+          <div className="sx-upboxes">
+            {BOXES.map((b) => {
+              const mine = picked?.kind === b.kind ? picked : null;
+              const last = uploads.find((u) => u.kind === b.kind && !u.undone_at);
+              return (
+                <div key={b.kind} className="sx-upbox">
+                  <div className="sx-upbox-title">{b.title}</div>
+                  <div>{b.does}</div>
+                  <div className="sx-hint">{b.cols}</div>
+                  <input ref={(el) => { fileRefs.current[b.kind] = el; }} type="file" accept=".xlsx,.xls,.csv"
+                    onChange={(e) => onFile(e, b.kind)} style={{ display: 'none' }} aria-label={`${KIND_LABEL[b.kind]} report file`} />
+                  <div className="sx-upbox-row">
+                    <button type="button" className="sx-btn" disabled={busy} onClick={() => fileRefs.current[b.kind]?.click()}>
+                      <Upload size={14} /> Choose {KIND_LABEL[b.kind]} file
+                    </button>
+                    {mine && (
+                      <>
+                        <button type="button" className="sx-btn sx-btn-go" disabled={busy} onClick={send}>{busy ? 'Uploading...' : 'Upload'}</button>
+                        <button type="button" className="sx-btn" disabled={busy} onClick={() => setPicked(null)}>Cancel</button>
+                      </>
+                    )}
+                  </div>
+                  {mine && <div><b>{mine.name}</b> - {mine.rows.length.toLocaleString()} rows, ready to upload.</div>}
+                  <div className="sx-hint">{last ? `Last uploaded ${dateTime(last.uploaded_at)}${last.uploaded_by_name ? ` by ${last.uploaded_by_name}` : ''}` : 'Never uploaded.'}</div>
+                </div>
+              );
+            })}
           </div>
         </>
       )}
@@ -114,6 +157,15 @@ export default function ReportFiles({ canUpload }) {
         </div>
       )}
 
+      {undone && (
+        <div className="sx-note good" role="status">
+          <b>{KIND_LABEL[undone.kind]} upload undone.</b>{' '}
+          {undone.kind === 'payment'
+            ? `${undone.undo.cleared} statuses removed, ${undone.undo.recomputed} set back to what the earlier reports say, ${undone.undo.restored} agent statuses put back.`
+            : `The Delinquent list is back to the ${undone.undo.restored} rows it had before.`}
+        </div>
+      )}
+
       <div className="sx-searchbar">
         <b>Uploaded files</b>
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
@@ -121,12 +173,12 @@ export default function ReportFiles({ canUpload }) {
       <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 380px)' }}>
         <table className="sx-grid">
           <thead>
-            <tr><th>Uploaded</th><th>By</th><th>Report</th><th>File</th><th>Rows</th><th>Matched</th><th>Not in CRM</th><th>Status set</th><th>Policy numbers not in CRM</th></tr>
+            <tr><th>Uploaded</th><th>By</th><th>Report</th><th>File</th><th>Rows</th><th>Matched</th><th>Not in CRM</th><th>Status set</th><th>Policy numbers not in CRM</th><th>Undo</th></tr>
           </thead>
           <tbody>
-            {!loading && uploads.length === 0 && <tr><td colSpan={9}><div className="sx-empty">No report has been uploaded yet.</div></td></tr>}
+            {!loading && uploads.length === 0 && <tr><td colSpan={10}><div className="sx-empty">No report has been uploaded yet.</div></td></tr>}
             {uploads.map((u) => (
-              <tr key={u.id}>
+              <tr key={u.id} style={u.undone_at ? { color: '#7a7a7a', textDecoration: 'line-through' } : undefined}>
                 <td className="nowrap">{dateTime(u.uploaded_at)}</td>
                 <td className="nowrap">{u.uploaded_by_name || ''}</td>
                 <td className="nowrap">{KIND_LABEL[u.kind] || u.kind}</td>
@@ -136,11 +188,34 @@ export default function ReportFiles({ canUpload }) {
                 <td className="num">{u.unmatched}</td>
                 <td className="num">{u.kind === 'payment' ? u.applied : ''}</td>
                 <td>{(u.unmatched_policies || []).join(', ')}</td>
+                <td className="nowrap" style={{ textDecoration: 'none' }}>
+                  {u.undone_at
+                    ? `Undone ${dateTime(u.undone_at)}${u.undone_by_name ? ` by ${u.undone_by_name}` : ''}`
+                    : u.can_undo
+                      ? <button type="button" className="sx-btn" disabled={busy} onClick={() => setUndo(u)}><Undo2 size={14} /> Undo</button>
+                      : (canUpload && u.kind === 'delinquent' ? 'Replaced by a newer report' : '')}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {undo && (
+        <SxDialog title={`Undo this ${KIND_LABEL[undo.kind]} upload?`} onClose={() => setUndo(null)} busy={busy}
+          footer={<>
+            <button type="button" className="sx-btn" onClick={() => setUndo(null)} disabled={busy}>Keep it</button>
+            <button type="button" className="sx-btn sx-btn-go" onClick={doUndo} disabled={busy}>{busy ? 'Undoing...' : 'Undo the upload'}</button>
+          </>}>
+          <div className="sx-fld"><label>File:</label><div><b>{undo.file_name}</b> - uploaded {dateTime(undo.uploaded_at)}{undo.uploaded_by_name ? ` by ${undo.uploaded_by_name}` : ''}</div></div>
+          <div className="sx-hint">
+            {undo.kind === 'payment'
+              ? 'The charges this file added are removed from the policies. Each 1st Monthly Status it set goes back to what it was: an agent\'s own status returns, an earlier report\'s status returns, otherwise it becomes empty. A status an agent has changed since the upload is not touched.'
+              : 'The Delinquent list goes back to what it was before this file.'}
+            {' '}The upload stays in this list, marked undone.
+          </div>
+        </SxDialog>
+      )}
     </div>
   );
 }
