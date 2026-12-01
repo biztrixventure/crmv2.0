@@ -636,9 +636,23 @@ async function listCandidatesByLeadId(leadId, { dateFrom, dateTo, boxIds = null,
     .map(r => ({
       box_id: r.box_id, start_time: r.start, recording_id: r.recording_id, lead_id: r.lead_id,
       duration: r.duration, location: r.location, agent_user: r.user,
-      phone_matches: !!(tail && onlyDigits(r.location).includes(tail)),
+      // No number to compare against is NOT a mismatch. A bare lead-id search
+      // has no phone, and answering `false` printed a red "no phone match" on
+      // the very clip whose file name carried the customer's number. null =
+      // "nothing was compared"; the caller shows the file's own number instead.
+      phone_matches: tail ? onlyDigits(r.location).includes(tail) : null,
     }))
     .sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)));
+}
+
+// The customer number a recording's FILE NAME carries
+// ("20260912-162024_3089991591-all.mp3" -> "3089991591"), or null. Shown to a
+// reviewer who searched by lead id, so they can see whose call each clip is.
+function filePhone(location) {
+  const name = String(location || '').split('/').pop();
+  const m = name.match(/^\d{8}-\d{6}_(\d{10,11})(?!\d)/);
+  if (!m) return null;
+  return m[1].length === 11 && m[1][0] === '1' ? m[1].slice(1) : m[1];
 }
 
 // Deterministically re-derive a confirmed clip's stream URL from its reference
@@ -1399,7 +1413,7 @@ module.exports = {
   recordingLookup, phoneTail, onlyDigits,
   lookupCallsByPhone, lookupCallsByPhoneDiag, latestDisposition, leadStatusByCode, leadAgentByCode, findSaleRecording,
   resolveLeadIdByAgentDate,
-  listCandidatesForSale, listCandidatesByPhone, listCandidatesByLeadId, listCandidatesByPhoneLeads, locationForRecording,
+  listCandidatesForSale, listCandidatesByPhone, listCandidatesByLeadId, listCandidatesByPhoneLeads, locationForRecording, filePhone,
   listDayRecordings, phoneFromLocation, listDayDispositions, leadStatusSearch,
   leadFieldStatus, leadFieldCustomer, leadDialerDetail, fillLeadStatuses, resolveDispos,
   leadCustomFields, listCustomFieldNames, discoverCustomFieldNames, leadFromVendorCode, parseVendorCode, normalizeLeadCode,

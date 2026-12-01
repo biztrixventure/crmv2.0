@@ -1528,6 +1528,26 @@ number and never matches a report.
 - Tested 2026-12-01: 30 checks on one policy and a test seller, cleaned up.
   NOT clicked through in a browser.
 
+### Recording Review: a number finds its old calls (2026-12-02)
+Compliance -> Records -> Recording Review. Reported as "no phone match" on a
+lead-id search; three faults, no migration.
+- **No number to compare is not a mismatch.** `listCandidatesByLeadId` answered
+  `phone_matches:false` when no phone was passed, so a bare lead-id search
+  printed a red "no phone match" on a clip whose FILE NAME carried the
+  customer's number. It is `null` now ("nothing compared") and the badge shows
+  `file_phone` (`filePhone()` in `utils/dialerBoxes.js`) instead. Red is only
+  for a real mismatch.
+- **The phone search read only the call log** (`phone_number_log`, kept a few
+  days), so any older call answered "no recordings". `candidatesByPhone()` in
+  `routes/compliance.js` unions it with `listCandidatesByPhoneLeads` (the
+  number's leads, never archived -- the route QA already used). Lead-route rows
+  carry `via_lead` and get a day of slack on the date range (dialer days are ET).
+- **A hand-typed sale has no lead code**, so the sale's own lookup had nothing
+  to go on. It now falls back to the number's leads, with NO date filter: the
+  reported call was 18 days before the sale was keyed.
+- Checked read-only against the live dialers for the reported number: call log
+  0 rows, lead route 1 clip (box `inb`, 2274 s), lead-id search the same clip.
+
 ### Report statuses: colours, a change log, removing test uploads (mig 364, applied 2026-12-01)
 - **Approved = green, declined / delinquent = red**, FIXED colours (`fmTone.js`,
   `.fm-paid` / `.fm-declined` / `.fm-row-*` in `support.css`), keyed on the

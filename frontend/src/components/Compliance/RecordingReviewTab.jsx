@@ -30,7 +30,16 @@ function AgentBadge({ c }) {
   const color = kind === 'Closer' ? 'var(--color-success-600)' : kind === 'Fronter' ? 'var(--color-warning-600)' : 'var(--color-text-tertiary)';
   return <span className="text-[11px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ background: 'var(--color-surface-hover)', color }}>{kind}</span>;
 }
+// Three answers, not two. A clip found through the number's own lead is this
+// customer's call even when the file name does not carry the number; and a
+// search with no number to compare (lead id, recording id) has no verdict at
+// all -- it shows the number the file itself carries, so the reviewer can see
+// whose call it is. Only a real mismatch is red.
 function PhoneBadge({ c }) {
+  const quiet = { background: 'var(--color-surface-hover)', color: 'var(--color-text-secondary)' };
+  const cls = 'text-[11px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5';
+  if (!c.phone_matches && c.via_lead) return <span className={cls} style={quiet} title="Found on this number's own lead on the dialer"><Link2 size={11} />this number&apos;s lead</span>;
+  if (c.phone_matches == null) return c.file_phone ? <span className={`${cls} tabular-nums`} style={quiet} title="The customer number in the recording's file name"><Phone size={11} />{c.file_phone}</span> : null;
   return c.phone_matches
     ? <span className="text-[11px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5" style={{ background: 'var(--color-success-50, rgba(22,163,74,0.12))', color: 'var(--color-success-600)' }}><CheckCheck size={11} />phone</span>
     : <span className="text-[11px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5" style={{ background: 'var(--color-error-50, rgba(220,38,38,0.12))', color: 'var(--color-error-600)' }}><AlertTriangle size={11} />no phone match</span>;
@@ -314,7 +323,7 @@ function PhoneSearchView() {
   const clips = chosen.map(rid => byId.get(rid)).filter(Boolean).map(c => ({ box_id: c.box_id, lead_id: c.lead_id, recording_id: c.recording_id, location: c.location, agent_user: c.agent_user, start_time: c.start_time, duration: c.duration }));
 
   const help = type === 'phone'
-    ? 'Phone search reads the dialer call log, which has a SHORT retention window (best within the last day or two). For older calls, search by Lead ID — it has no retention limit.'
+    ? 'Phone search finds every lead this number has on ALL connected dialers and pulls every recording on them — old calls included. Leave the dates empty to see everything on the number.'
     : type === 'lead_id'
     ? 'Lead ID pulls every recording on that lead from ALL connected dialers — the fronter leg, the closer leg and any redials — whether or not the agent is mapped in the CRM.'
     : 'Recording IDs can only be searched once a recording has been linked to a sale (the dialer API has no recording-id search). If it is linked, its whole lead is pulled raw from the dialer too.';

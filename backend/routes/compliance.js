@@ -3,7 +3,38 @@ const axios = require('axios');
 const { supabaseAdmin } = require('../config/database');
 const { asyncHandler } = require('../middleware/errorHandler');
 const logger = require('../utils/logger');
-const { listCandidatesForSale, listCandidatesByPhone, listCandidatesByLeadId, locationForRecording } = require('../utils/dialerBoxes');
+const { listCandidatesForSale, listCandidatesByPhone, listCandidatesByPhoneLeads, listCandidatesByLeadId, locationForRecording, filePhone } = require('../utils/dialerBoxes');
+
+// EVERY recording on a number: the call log (recent days only -- the dialer
+// does not keep it) AND the leads that number created (kept for good). The call
+// log alone answered "no recordings" for any call older than a few days, which
+// is most of what a reviewer looks up. Either source failing leaves the other.
+async function candidatesByPhone(phone, { dateFrom = null, dateTo = null } = {}) {
+  const [recent, viaLead] = await Promise.all([
+    listCandidatesByPhone({ phone, dateFrom, dateTo }).catch(() => []),
+    listCandidatesByPhoneLeads({ phone }).catch(() => []),
+  ]);
+  // A dialer day is US Eastern and the reviewer's range is typed as CRM days,
+  // so the lead route is given a day of slack at each end instead of dropping
+  // a call that sits just across midnight.
+  const shift = (d, n) => { const t = new Date(`${String(d).slice(0, 10)}T00:00:00Z`).getTime(); return Number.isFinite(t) ? new Date(t + n * 86400000).toISOString().slice(0, 10) : null; };
+  const lo = dateFrom ? shift(dateFrom, -1) : null;
+  const hi = dateTo ? shift(dateTo, 1) : null;
+  const seen = new Set(recent.map(r => `${r.box_id}|${r.recording_id}`));
+  const out = [...recent];
+  for (const r of viaLead) {
+    const k = `${r.box_id}|${r.recording_id}`;
+    if (seen.has(k)) continue;
+    const day = String(r.start_time || '').slice(0, 10);
+    if (lo && day && day < lo) continue;
+    if (hi && day && day > hi) continue;
+    seen.add(k);
+    // found through the number's own lead: its legs are this customer's calls
+    // even where the file name does not carry the number
+    out.push({ ...r, via_lead: true });
+  }
+  return out.sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)));
+}
 const { etDateToUtcStart, etDateToUtcEnd } = require('../utils/etUtils');
 const { escapeOrValue } = require('../utils/searchSanitize');
 const { applySort } = require('../utils/sortHelper');
@@ -131,6 +162,8 @@ async function annotateCandidates(cands, saleCloserAgentIds = []) {
     const level = roleByUid.get(uidByAgent.get(a));
     return {
       ...c,
+      // the customer number the clip's own file name carries
+      file_phone: filePhone(c.location),
       agent_name: nameByAgent.get(a) || c.agent_user || '(unknown agent)',
       agent_role: level || null,
       is_closer_agent: closerSet.size ? closerSet.has(a) : (level === 'closer' || level === 'closer_manager'),
@@ -161,7 +194,13 @@ router.get('/recordings/candidates', asyncHandler(async (req, res) => {
       sale.company_id ? supabaseAdmin.from('companies').select('name').eq('id', sale.company_id).maybeSingle() : Promise.resolve({ data: null }),
     ]);
     const agentIds = prof?.vicidial_agent_ids || [];
-    const raw = await listCandidatesForSale({ code: tr?.vicidial_vendor_code, phone: sale.customer_phone, agentIds, date: sale.sale_date, dialerAt: tr?.created_at });
+    let raw = await listCandidatesForSale({ code: tr?.vicidial_vendor_code, phone: sale.customer_phone, agentIds, date: sale.sale_date, dialerAt: tr?.created_at });
+    // A sale typed in by hand has no lead code, so the lookup above has nothing
+    // to go on. The number still names its lead on the dialer: ask by that
+    // before telling the reviewer there is no recording.
+    if (!raw.length && sale.customer_phone) {
+      raw = (await listCandidatesByPhoneLeads({ phone: sale.customer_phone }).catch(() => [])).map(r => ({ ...r, via_lead: true }));
+    }
     const candidates = await annotateCandidates(raw, agentIds);
     const { data: existing } = await supabaseAdmin.from('sale_recording_confirmations')
       .select('*').eq('sale_id', sale.id).order('clip_order', { ascending: true });
@@ -197,7 +236,7 @@ router.get('/recordings/candidates', asyncHandler(async (req, res) => {
       .select('box_id, lead_id, recording_id, location, agent_user, start_time, duration').eq('recording_id', recId);
     const raw = (rows || []).map(r => ({
       box_id: r.box_id, start_time: r.start_time, recording_id: r.recording_id, lead_id: r.lead_id,
-      duration: r.duration, location: r.location, agent_user: r.agent_user, phone_matches: false,
+      duration: r.duration, location: r.location, agent_user: r.agent_user, phone_matches: null,
     }));
     const withLead = (rows || []).find(r => r.lead_id);
     if (withLead) {
@@ -211,7 +250,7 @@ router.get('/recordings/candidates', asyncHandler(async (req, res) => {
 
   const phone = String(req.query.phone || '').trim();
   if (phone) {
-    const raw = await listCandidatesByPhone({ phone, dateFrom: req.query.date_from || null, dateTo: req.query.date_to || null });
+    const raw = await candidatesByPhone(phone, { dateFrom: req.query.date_from || null, dateTo: req.query.date_to || null });
     const candidates = await annotateCandidates(raw, []);
     return res.json({ candidates });
   }
