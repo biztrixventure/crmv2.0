@@ -400,7 +400,13 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
   const events = eventsRes.data || [];
   const tags = tagsRes.data || [];
   const fmSteps = fmRes.data || [];       // missing table (backend ahead of 359) reads as none
+  // Every write to a step, oldest first (mig 364). Missing table reads as none.
+  const fmLogRes = await supabaseAdmin.from('first_monthly_step_log').select('*')
+    .eq('sale_id', sale.id).order('changed_at', { ascending: true }).limit(200);
+  const fmLog = fmLogRes.data || [];
+  const fmStepLabel = (step) => (step === 'final' ? '1st Monthly status' : (fm.FOLLOW_UPS.find(f => f.step === step)?.label || step));
   const names = await namesOf([
+    ...fmLog.map(x => x.changed_by),
     ...fmSteps.map(x => x.agent_id),
     sale.closer_id, sale.fronter_id,
     ...cases.map(c => c.agent_id), ...calls.map(c => c.agent_id), ...events.map(e => e.actor_id),
@@ -430,6 +436,12 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
     first_monthly: fmSteps.map(x => ({
       ...x, agent_name: names[x.agent_id] || null, result_label: fm.labelOf(x.step, x.result),
       step_label: x.step === 'final' ? '1st Monthly status' : (fm.FOLLOW_UPS.find(f => f.step === x.step)?.label || x.step),
+    })),
+    first_monthly_log: fmLog.map(x => ({
+      id: x.id, step: x.step, step_label: fmStepLabel(x.step), changed_at: x.changed_at, note: x.note,
+      old_result: x.old_result, old_label: x.old_result ? fm.labelOf(x.step, x.old_result) : null,
+      new_result: x.new_result, new_label: fm.labelOf(x.step, x.new_result),
+      new_source: x.new_source, changed_by_name: names[x.changed_by] || null,
     })),
     other_policies: (othersRes.data || []),
     // From the client's uploaded reports (mig 361). Missing tables read as none.
@@ -710,6 +722,8 @@ router.post('/first-monthly/:saleId/steps', gate(async (req, res, access) => {
     .eq('id', req.params.saleId).maybeSingle();
   if (!mayTouchSale(sale, access)) return res.status(404).json({ error: 'Policy not found' });
 
+  const { data: before } = await supabaseAdmin.from('first_monthly_steps')
+    .select('result, source').eq('sale_id', sale.id).eq('step', step).maybeSingle();
   const { data, error } = await supabaseAdmin.from('first_monthly_steps').upsert({
     sale_id: sale.id, step, result, note: note || null, agent_id: req.user.id,
     client_name: sale.client_name, customer_name: sale.customer_name,
@@ -720,6 +734,12 @@ router.post('/first-monthly/:saleId/steps', gate(async (req, res, access) => {
     source: 'agent', upload_id: null,
   }, { onConflict: 'sale_id,step' }).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
+  // Every write is remembered, so the policy History shows what it was before.
+  await fm.logSteps([{
+    sale_id: sale.id, step, old_result: before?.result || null, new_result: result,
+    old_source: before?.source || null, new_source: 'agent', note: note || null,
+    upload_id: null, changed_by: req.user.id, changed_at: data.done_at,
+  }]);
   res.json({ step: { ...data, result_label: fm.labelOf(step, result) } });
 }));
 
@@ -777,6 +797,22 @@ router.get('/report-uploads', gate(async (req, res, access) => {
       can_undo: access.isReviewer && !u.undone_at && (u.kind === 'payment' || newestDel[u.seller || ''] === u.id),
     })),
   });
+}));
+
+// DELETE /support/report-uploads/:id -- take an UNDONE upload out of the list
+// (a test file). A live upload answers 409: undo it first.
+router.delete('/report-uploads/:id', gate(async (req, res, access) => {
+  if (!access.isReviewer) return res.status(403).json({ error: 'Only an admin, compliance or the support manager can remove an upload' });
+  if (!safeUuid(req.params.id)) return res.status(404).json({ error: 'Upload not found' });
+  try {
+    await sr.removeUpload(req.params.id);
+    logger.info('SUPPORT', `report upload removed id=${req.params.id} by=${req.user.id}`);
+    res.json({ ok: true });
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ error: e.message });
+    logger.error('SUPPORT', 'report remove failed', e);
+    res.status(500).json({ error: e.message });
+  }
 }));
 
 // POST /support/report-uploads/:id/undo -- take one upload back out.

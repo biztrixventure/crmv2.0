@@ -1527,3 +1527,27 @@ number and never matches a report.
   bringing it back would bury the newer report.
 - Tested 2026-12-01: 30 checks on one policy and a test seller, cleaned up.
   NOT clicked through in a browser.
+
+### Report statuses: colours, a change log, removing test uploads (mig 364, applied 2026-12-01)
+- **Approved = green, declined / delinquent = red**, FIXED colours (`fmTone.js`,
+  `.fm-paid` / `.fm-declined` / `.fm-row-*` in `support.css`), keyed on the
+  status KEY. Deliberately NOT part of the configurable Colours screen. The four
+  legacy statuses that say nothing about the charge stay uncoloured.
+- **`first_monthly_step_log` keeps every write to a step** (old -> new, report
+  or agent, upload_id). `first_monthly_steps` is one row per (sale, step), so
+  without it a decline vanished the moment a later report said Approved.
+  Written by `fm.logSteps()` from `applyPayment` and the agent's step POST;
+  it swallows every error (backend ahead of 364 = no log, nothing breaks).
+- The policy History draws a step from its LOG lines when it has any
+  ("Insufficient funds changed to Approved"), else from the step row itself
+  (anything written before 364). Do not render both for one step.
+- **A report that says the same thing again writes nothing** (same result AND
+  note on a file status): the step keeps pointing at the upload that really set
+  it, which is what undo keys on. An old decline file re-uploaded after an
+  approval changes nothing -- any APPROVED charge still wins.
+- Undoing a payment upload deletes its log lines with it.
+- **An UNDONE upload can be removed from the list** (`DELETE
+  /support/report-uploads/:id`, `removeUpload()`; a live one answers 409 --
+  undo first). This narrows 363's "never deleted": an undone upload has nothing
+  left in the desk, and test files were cluttering the history.
+- Tested 2026-12-01: 36 checks, cleaned up. NOT clicked through in a browser.

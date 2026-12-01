@@ -198,7 +198,22 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
   });
 }
 
+// first_monthly_steps keeps ONE row per (sale, step); this log keeps every
+// write, so the policy History can show "Insufficient funds -> Approved"
+// instead of only the latest (mig 364). Never blocks the write it records: a
+// missing table (backend ahead of 364) or any other error is swallowed.
+async function logSteps(entries) {
+  const rows = (entries || []).filter(e => e && e.sale_id && e.step && e.new_result);
+  try {
+    for (let i = 0; i < rows.length; i += 300) {
+      const { error } = await supabaseAdmin.from('first_monthly_step_log').insert(rows.slice(i, i + 300));
+      if (error) return;
+    }
+  } catch (_) { /* a lost history line must never fail an upload or a call log */ }
+}
+
 module.exports = {
+  logSteps,
   FOLLOW_UPS, STEPS, FU_RESULTS, FINAL_STATUSES, LIST_STATUSES, PAID_KEYS,
   labelOf, validResult, finalKeyFromFile, addDays, stepStates, needsAction, listFirstMonthly,
 };

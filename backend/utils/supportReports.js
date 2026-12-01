@@ -201,6 +201,7 @@ async function applyPayment(rows, { fileName, userId }) {
   const now = new Date().toISOString();
   const writes = [];
   const replaced = [];
+  const changes = [];
   matched.forEach(p => {
     const sale = saleBy[p];
     const v = firstMonthlyVerdict(txnsBy[p]);
@@ -210,6 +211,15 @@ async function applyPayment(rows, { fileName, userId }) {
     // came in, which is a fact no note outranks.
     if (had && had.source !== 'file' && v.result !== 'approved') { keptAgent++; return; }
     if (had && had.source !== 'file') replaced.push(had);   // overridden by an approval: kept for undo
+    // The same answer again (the file re-uploaded, or a second report agreeing
+    // with the first) is not news: the status row stays exactly as it is, so
+    // it keeps pointing at the upload that really set it.
+    if (had && had.source === 'file' && had.result === v.result && had.note === v.note) return;
+    changes.push({
+      sale_id: sale.id, step: 'final', old_result: had?.result || null, new_result: v.result,
+      old_source: had?.source || null, new_source: 'file', note: v.note, upload_id: upload.id,
+      changed_by: null, changed_at: now,
+    });
     writes.push({
       sale_id: sale.id, step: 'final', result: v.result, note: v.note, agent_id: null,
       source: 'file', upload_id: upload.id,
@@ -224,6 +234,7 @@ async function applyPayment(rows, { fileName, userId }) {
     if (error) throw new Error(error.message);
     applied += part.length;
   }
+  await fm.logSteps(changes);
   await supabaseAdmin.from('support_report_uploads')
     .update({ applied, kept_agent: keptAgent, undo_data: { replaced_steps: replaced } }).eq('id', upload.id);
   return { ...upload, applied, kept_agent: keptAgent };
@@ -288,6 +299,8 @@ async function undoPayment(up) {
   //    already stored was never this upload's, and stays).
   const { error: dErr } = await supabaseAdmin.from('support_payment_txns').delete().eq('upload_id', up.id);
   if (dErr) throw new Error(dErr.message);
+  // Its lines in the policy History go with it (mig 364; a missing table is fine).
+  try { await supabaseAdmin.from('first_monthly_step_log').delete().eq('upload_id', up.id); } catch (_) { /* ignore */ }
 
   // 2. Every status this upload wrote and nobody has touched since. One an
   //    agent has edited is theirs now (source 'agent') and is left alone.
@@ -338,8 +351,20 @@ async function undoDelinquent(up) {
   return { restored: back.length };
 }
 
+// An UNDONE upload has nothing left in the desk: its charges, statuses and list
+// rows went when it was undone. Removing it only takes the line out of the
+// history list (test files). A live upload is refused -- undo it first.
+async function removeUpload(uploadId) {
+  const { data: up } = await supabaseAdmin.from('support_report_uploads').select('id, undone_at').eq('id', uploadId).maybeSingle();
+  if (!up) throw refuse(404, 'Upload not found');
+  if (!up.undone_at) throw refuse(409, 'Undo this upload first. Only an undone upload can be removed from the list.');
+  const { error } = await supabaseAdmin.from('support_report_uploads').delete().eq('id', up.id).not('undone_at', 'is', null);
+  if (error) throw new Error(error.message);
+  return { id: up.id };
+}
+
 module.exports = {
-  undoUpload,
+  undoUpload, removeUpload,
   MAX_ROWS, normKey, toDay, detectKind, parsePayment, parseDelinquent, firstMonthlyVerdict,
   applyPayment, applyDelinquent,
 };

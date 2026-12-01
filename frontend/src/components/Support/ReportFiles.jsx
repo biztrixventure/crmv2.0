@@ -13,7 +13,7 @@
 // is removed before anything leaves this page.
 // ============================================================================
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Upload, RefreshCw, Undo2 } from 'lucide-react';
+import { Upload, RefreshCw, Undo2, Trash2 } from 'lucide-react';
 import SxDialog from './SxDialog';
 import client from '../../api/client';
 import { dateTime, errText } from './supportFormat';
@@ -108,6 +108,18 @@ export default function ReportFiles({ canUpload }) {
     finally { setBusy(false); }
   };
 
+  // An undone upload has nothing left in the desk; removing it only takes its
+  // line out of this list (test files). One at a time, or every undone one.
+  const removeUndone = async (list) => {
+    setBusy(true); setError('');
+    try {
+      for (const u of list) await client.delete(`support/report-uploads/${u.id}`);
+      setUndone(null); setDone(null);
+    } catch (e) { setError(errText(e, 'Could not remove the upload.')); }
+    finally { setBusy(false); await load(); }
+  };
+  const undoneList = uploads.filter((u) => u.undone_at);
+
   return (
     <div className="sx-body">
       {error && <div className="sx-note bad" role="alert">{error}</div>}
@@ -169,6 +181,11 @@ export default function ReportFiles({ canUpload }) {
       <div className="sx-searchbar">
         <b>Uploaded files</b>
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
+        {canUpload && undoneList.length > 0 && (
+          <button type="button" className="sx-btn" disabled={busy} onClick={() => removeUndone(undoneList)}>
+            <Trash2 size={14} /> Remove all undone ({undoneList.length})
+          </button>
+        )}
       </div>
       <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 380px)' }}>
         <table className="sx-grid">
@@ -190,7 +207,10 @@ export default function ReportFiles({ canUpload }) {
                 <td>{(u.unmatched_policies || []).join(', ')}</td>
                 <td className="nowrap" style={{ textDecoration: 'none' }}>
                   {u.undone_at
-                    ? `Undone ${dateTime(u.undone_at)}${u.undone_by_name ? ` by ${u.undone_by_name}` : ''}`
+                    ? <>
+                        {`Undone ${dateTime(u.undone_at)}${u.undone_by_name ? ` by ${u.undone_by_name}` : ''}`}
+                        {canUpload && <> <button type="button" className="sx-btn" disabled={busy} onClick={() => removeUndone([u])}><Trash2 size={14} /> Remove</button></>}
+                      </>
                     : u.can_undo
                       ? <button type="button" className="sx-btn" disabled={busy} onClick={() => setUndo(u)}><Undo2 size={14} /> Undo</button>
                       : (canUpload && u.kind === 'delinquent' ? 'Replaced by a newer report' : '')}

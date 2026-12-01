@@ -31,6 +31,7 @@ import {
   money, day, dateTime, num, saleStatus, caseStatus, pretty, vehicle, localInputToIso, errText,
   outcomeOf, toneClass, monthlyDate,
 } from './supportFormat';
+import { fmTone } from './fmTone';
 
 const Fld = ({ label, value, cls = '', span = '' }) => (
   <div className={`sx-fld ${span}`}>
@@ -98,9 +99,23 @@ export default function PolicyScreen({
       if (k.status === 'saved') rows.push({ id: `saved-${k.id}`, at: k.saved_at || k.updated_at, kind: 'status', type: 'Status', who: k.agent_name, what: 'Customer', detail: k.save_reason, pill: ['cs-saved', 'Saved'] });
       if (k.status === 'lost') rows.push({ id: `lost-${k.id}`, at: k.updated_at, kind: 'status', type: 'Status', who: k.agent_name, what: 'Customer', detail: k.lost_reason, pill: ['cs-lost', 'Not Saved'] });
     });
-    (data.first_monthly || []).forEach((x) => rows.push({
-      id: `fm-${x.id}`, at: x.done_at, kind: 'fm', type: 'First Monthly', who: x.agent_name,
-      what: `${x.step_label}: ${x.result_label}`, detail: x.note,
+    // A step holds only its LATEST answer; the log (mig 364) holds every one.
+    // Where a step has log lines they are the history ("Insufficient funds
+    // changed to Approved"); a step written before the log existed shows as
+    // the one row it is.
+    const fmRow = (result) => ({ 'fm-paid': 'fm-row-paid', 'fm-declined': 'fm-row-declined' }[fmTone(result)] || '');
+    const fmLog = data.first_monthly_log || [];
+    const logged = new Set(fmLog.map((l) => l.step));
+    (data.first_monthly || []).filter((x) => !logged.has(x.step)).forEach((x) => rows.push({
+      id: `fm-${x.id}`, at: x.done_at, kind: 'fm', type: 'First Monthly', who: x.source === 'file' ? 'Report file' : x.agent_name,
+      what: `${x.step_label}: ${x.result_label}`, detail: x.note, cls: x.step === 'final' ? fmRow(x.result) : '',
+    }));
+    fmLog.forEach((l) => rows.push({
+      id: `fml-${l.id}`, at: l.changed_at, kind: 'fm', type: 'First Monthly', who: l.new_source === 'file' ? 'Report file' : l.changed_by_name,
+      what: l.old_result && l.old_result !== l.new_result
+        ? `${l.step_label}: ${l.old_label} changed to ${l.new_label}`
+        : `${l.step_label}: ${l.new_label}`,
+      detail: l.note, cls: l.step === 'final' ? fmRow(l.new_result) : '',
     }));
     // Charges from the client's uploaded Payment Transactions report (mig 361):
     // approved or declined, WHY, and which card. A charge has a day, not a time.
