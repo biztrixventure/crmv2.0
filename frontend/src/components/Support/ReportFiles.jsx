@@ -195,7 +195,7 @@ export default function ReportFiles({ canUpload }) {
           <tbody>
             {!loading && uploads.length === 0 && <tr><td colSpan={10}><div className="sx-empty">No report has been uploaded yet.</div></td></tr>}
             {uploads.map((u) => (
-              <tr key={u.id} style={u.undone_at ? { color: '#7a7a7a', textDecoration: 'line-through' } : undefined}>
+              <tr key={u.id} style={u.undone_at ? { color: '#7a7a7a' } : undefined}>
                 <td className="nowrap">{dateTime(u.uploaded_at)}</td>
                 <td className="nowrap">{u.uploaded_by_name || ''}</td>
                 <td className="nowrap">{KIND_LABEL[u.kind] || u.kind}</td>
