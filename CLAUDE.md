@@ -1640,3 +1640,22 @@ No migration.
   removed; the setting moved 3 -> 4 -> 2 -> 3 and its row removed). The cancel
   route was tested for every REFUSAL only -- no policy was cancelled by the
   build. NOT clicked through in a browser.
+
+### The support admin sees only the clients the desk works (2026-12-03)
+`resolveAccess()` in `routes/support.js`: a viewer (superadmin, compliance,
+readonly_admin, support manager) used to get `clients = null` = every client.
+It is now `activeClientNames()` -- the clients ticked for some ACTIVE support
+agent in Agents & Clients (30 s cache, cleared when an agent's clients are
+saved). So every list an admin opens (policies, First Monthly, Delinquent,
+Client Policies, a policy by id) holds those clients only: 8,841 policies
+became 394 the day it shipped. No client ticked = empty lists.
+- `/support/reports` for a viewer is scoped the same way (`byClient`; a call is
+  scoped through its case, so the cases a call needs are read BEFORE counting).
+  An agent's own report is never client-filtered.
+- `access.clients === null` no longer means "admin". Ask `access.isViewer`, or
+  `access.seesUnmatched` for the delinquent-report rows that match no CRM sale.
+- `GET /support/clients` still answers EVERY client name for a viewer: it feeds
+  the tick list in Agents & Clients, which is how a client becomes active.
+- **A test that changes a live setting must put back what was THERE**, not the
+  default. The first-monthly check reset `support.first_monthly` to 7/3/1 over
+  the operator's own 7/3, set minutes earlier; restored by hand.

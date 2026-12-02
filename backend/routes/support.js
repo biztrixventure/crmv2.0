@@ -147,18 +147,38 @@ async function resolveAccess(req) {
   const isManager  = await isDesignated(req.user.id, 'support');
   const isReviewer = role === 'superadmin' || role === 'compliance_manager' || isManager;
   const isViewer   = isReviewer || role === 'readonly_admin';
-  let clients = null;                       // null = every client
+  let clients = null;
   if (isAgent && !isManager) {
     const { data } = await supabaseAdmin
       .from('support_agent_clients').select('client_name').eq('user_id', req.user.id);
     clients = (data || []).map(r => r.client_name);
+  } else if (isViewer) {
+    // THE ADMIN SEES WHAT THE DESK WORKS, nothing else (2026-12-03): the
+    // clients ticked for some active support agent in Agents & Clients. Before,
+    // an admin saw every client on every list, so the desk's reports were
+    // buried under clients nobody in support touches. No client ticked = the
+    // lists are empty, the same rule an agent has.
+    clients = await activeClientNames();
   }
   return {
     role, isAgent, isManager, isReviewer, isViewer, clients,
+    // A delinquent-report row whose policy number is not in the CRM has no
+    // client to scope by; it is shown to the people who upload the reports.
+    seesUnmatched: isViewer,
     canColors: role === 'superadmin' || isManager,
     canWork: isAgent || role === 'superadmin',
     allowed: isAgent || isViewer,
   };
+}
+
+// The clients some active support agent is set to work. Read on every request
+// by an admin, so it is held for 30 s; saving an agent's clients clears it.
+let _activeClients = { at: 0, names: [] };
+async function activeClientNames() {
+  if (Date.now() - _activeClients.at < 30000) return _activeClients.names;
+  const names = Object.keys(clientAgents(await agentRoster())).sort();
+  _activeClients = { at: Date.now(), names };
+  return names;
 }
 
 const gate = (fn) => asyncHandler(async (req, res) => {
@@ -1034,7 +1054,7 @@ router.get('/delinquent', gate(async (req, res, access) => {
     (st || []).forEach(x => { finalBy[x.sale_id] = { ...x, result_label: fm.labelOf('final', x.result) }; });
   }
   const out = rows
-    .filter(r => (r.sale_id && saleBy[r.sale_id]) || (access.clients === null && !r.sale_id))
+    .filter(r => (r.sale_id && saleBy[r.sale_id]) || (access.seesUnmatched && !r.sale_id))
     .map(r => ({ ...r, sale: saleBy[r.sale_id] || null, final: finalBy[r.sale_id] || null, from: 'report' }));
 
   // A policy whose 1st Monthly Status is a DECLINE is behind too, whether or
@@ -1089,29 +1109,47 @@ router.get('/reports', gate(async (req, res, access) => {
     return out;
   };
   const who = (q, col = 'agent_id') => (onlyAgent ? q.eq(col, onlyAgent) : q);
+  // An admin's report covers the clients the desk works (resolveAccess). An
+  // agent's own numbers are theirs whichever client the work was on.
+  const only = access.isAgent ? null : access.clients;
+  const byClient = (q) => (!only ? q : only.length ? q.in('client_name', only) : q.eq('client_name', ' none'));
 
-  const [calls, cases, tags, fmSteps] = await Promise.all([
+  const [allCalls, cases, tags, fmSteps] = await Promise.all([
     pageAll(() => who(supabaseAdmin.from('retention_calls')
       .select('id, case_id, sale_id, agent_id, outcome, notes, follow_up_at, called_at, cancel_request, refund_processed, action')
       .gte('called_at', from).lte('called_at', to)).order('called_at', { ascending: false })),
     // Every case that MOVED in the window: opened, saved or closed.
-    pageAll(() => who(supabaseAdmin.from('retention_cases')
-      .select('id, sale_id, agent_id, client_name, customer_name, reference_no, status, created_at, saved_at, call_count, updated_at')
+    pageAll(() => byClient(who(supabaseAdmin.from('retention_cases')
+      .select('id, sale_id, agent_id, client_name, customer_name, reference_no, status, created_at, saved_at, call_count, updated_at'))
       .or(`created_at.gte."${from}",saved_at.gte."${from}",updated_at.gte."${from}"`))
       .order('updated_at', { ascending: false })),
-    pageAll(() => who(supabaseAdmin.from('retention_tags').select('id, tagged_by, status, created_at')
-      .gte('created_at', from).lte('created_at', to), 'tagged_by').order('created_at', { ascending: false })),
+    pageAll(() => byClient(who(supabaseAdmin.from('retention_tags').select('id, tagged_by, status, created_at')
+      .gte('created_at', from).lte('created_at', to), 'tagged_by')).order('created_at', { ascending: false })),
     // First-monthly work done in the window (mig 359).
-    pageAll(() => who(supabaseAdmin.from('first_monthly_steps').select('id, step, result, agent_id, done_at')
-      .gte('done_at', from).lte('done_at', to)).order('done_at', { ascending: false })),
+    pageAll(() => byClient(who(supabaseAdmin.from('first_monthly_steps').select('id, step, result, agent_id, done_at')
+      .gte('done_at', from).lte('done_at', to))).order('done_at', { ascending: false })),
   ]);
   // Policy-update calls and comments (mig 365). Its own read, so a backend that
   // is ahead of the migration still serves the rest of the report.
   let notes = [];
   try {
-    notes = await pageAll(() => who(supabaseAdmin.from('support_notes').select('id, kind, agent_id, created_at')
-      .gte('created_at', from).lte('created_at', to)).order('created_at', { ascending: false }));
+    notes = await pageAll(() => byClient(who(supabaseAdmin.from('support_notes').select('id, kind, agent_id, created_at')
+      .gte('created_at', from).lte('created_at', to))).order('created_at', { ascending: false }));
   } catch (_) { notes = []; }
+
+  // A call has no client of its own; its case does. The call log needs the
+  // customer anyway, even when the case did not move in the window in a way
+  // the .or() above caught, so those cases are read here, before any counting.
+  const caseBy = Object.fromEntries(cases.map(c => [c.id, c]));
+  {
+    const missing = [...new Set(allCalls.map(c => c.case_id).filter(id => !caseBy[id]))];
+    for (let i = 0; i < missing.length; i += 100) {
+      const { data } = await supabaseAdmin.from('retention_cases')
+        .select('id, client_name, customer_name, reference_no, status').in('id', missing.slice(i, i + 100));
+      (data || []).forEach(c => { caseBy[c.id] = c; });
+    }
+  }
+  const calls = only ? allCalls.filter(c => only.includes(caseBy[c.case_id]?.client_name)) : allCalls;
 
   const fromMs = Date.parse(from), toMs = Date.parse(to);
   const inWin = (t) => { if (!t) return false; const ms = Date.parse(t); return ms >= fromMs && ms <= toMs; };
@@ -1162,18 +1200,8 @@ router.get('/reports', gate(async (req, res, access) => {
   const decidedAll = totals.saved + totals.lost;
   totals.save_rate = decidedAll ? Math.round((totals.saved / decidedAll) * 100) : null;
 
-  const caseBy = Object.fromEntries(cases.map(c => [c.id, c]));
   const outcomes = {};
   calls.forEach(c => { outcomes[c.outcome] = (outcomes[c.outcome] || 0) + 1; });
-
-  // The call log needs the customer even when the case itself did not move in
-  // the window in a way the .or() above caught.
-  const missing = [...new Set(calls.map(c => c.case_id).filter(id => !caseBy[id]))];
-  for (let i = 0; i < missing.length; i += 100) {
-    const { data } = await supabaseAdmin.from('retention_cases')
-      .select('id, client_name, customer_name, reference_no, status').in('id', missing.slice(i, i + 100));
-    (data || []).forEach(c => { caseBy[c.id] = c; });
-  }
 
   // "Escalated to the closer" = a closer was tagged on that policy.
   const shownCalls = calls.slice(0, 500);
@@ -1266,6 +1294,7 @@ router.put('/agents/:userId/clients', gate(async (req, res, access) => {
       .insert(wanted.map(c => ({ user_id: userId, client_name: c, assigned_by: req.user.id })));
     if (insErr) return res.status(500).json({ error: insErr.message });
   }
+  _activeClients = { at: 0, names: [] };      // the admin's own scope just changed
   logger.info('SUPPORT', `clients for ${userId} set to [${wanted.join(', ')}] by ${req.user.id}`);
   res.json({ user_id: userId, clients: wanted.sort() });
 }));
