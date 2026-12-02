@@ -65,7 +65,7 @@ const PAGE_SORT = {
 const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const monthStartIso = () => `${todayIso().slice(0, 8)}01`;
 
-function Legend({ outcomes, colors }) {
+export function Legend({ outcomes, colors }) {
   return (
     <div className="sx-legend" aria-label="Row colours">
       <span className="sx-swatch"><i className="cs-saved" />Saved</span>
@@ -282,7 +282,8 @@ const rowProps = (onOpen, i, extra = '') => ({
   onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(i); } },
 });
 
-function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes }) {
+// Exported: Support Reports -> Client Policies draws the same grid.
+export function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes }) {
   const th = { sort, onSort };
   return (
     <table className="sx-grid">

@@ -206,6 +206,36 @@ async function casesForSales(saleIds) {
   return by;
 }
 
+// Every ACTIVE support agent and the clients ticked for them (Agents & Clients).
+async function agentRoster() {
+  const { data: ucr, error } = await supabaseAdmin
+    .from('user_company_roles')
+    .select('user_id, company_id, is_active, custom_roles!inner(level), companies(name)')
+    .eq('custom_roles.level', 'support_agent');
+  if (error) throw new Error(error.message);
+  const rows = (ucr || []).filter(r => r.is_active);
+  const ids = [...new Set(rows.map(r => r.user_id))];
+  const [names, clientRows] = await Promise.all([
+    namesOf(ids),
+    ids.length
+      ? supabaseAdmin.from('support_agent_clients').select('user_id, client_name').in('user_id', ids)
+      : Promise.resolve({ data: [] }),
+  ]);
+  const clientsBy = {};
+  (clientRows.data || []).forEach(r => { (clientsBy[r.user_id] = clientsBy[r.user_id] || []).push(r.client_name); });
+  return ids.map(id => ({
+    user_id: id, name: names[id] || 'Unknown',
+    company: rows.find(r => r.user_id === id)?.companies?.name || null,
+    clients: (clientsBy[id] || []).sort(),
+  })).sort((a, b) => a.name.localeCompare(b.name));
+}
+// { client name: [{ user_id, name }] } -- a client with no agent is not in it.
+const clientAgents = (roster) => {
+  const by = {};
+  roster.forEach(a => a.clients.forEach(c => { (by[c] = by[c] || []).push({ user_id: a.user_id, name: a.name }); }));
+  return by;
+};
+
 // Everyone who can be tagged: active closers of the closer companies.
 async function taggableClosers() {
   const { data, error } = await supabaseAdmin
@@ -300,6 +330,12 @@ router.get('/policies', gate(async (req, res, access) => {
   let q = excludePostDate(scopeSales(
     supabaseAdmin.from('sales').select(SALE_LIST_COLS, { count: 'exact' }), access));
   if (client) q = q.eq('client_name', client);
+  // clients_active=true: only the clients a support agent is set to work. It
+  // is ANDed with the caller's own scope, so it can narrow a list, never widen.
+  if (req.query.clients_active === 'true') {
+    const names = Object.keys(clientAgents(await agentRoster()));
+    q = names.length ? q.in('client_name', names) : q.eq('id', '00000000-0000-0000-0000-000000000000');
+  }
   if (view === 'cancelled')   q = q.in('status', CANCELLED);
   else if (view === 'active') q = q.eq('status', 'closed_won');
   else                        q = q.in('status', [...CANCELLED, 'closed_won']);
@@ -992,28 +1028,35 @@ router.get('/reports', gate(async (req, res, access) => {
 // ── GET /support/agents -- every support agent and the clients they work ────
 router.get('/agents', gate(async (req, res, access) => {
   if (!access.isViewer) return res.status(403).json({ error: 'Not permitted' });
-  const { data: ucr, error } = await supabaseAdmin
-    .from('user_company_roles')
-    .select('user_id, company_id, is_active, custom_roles!inner(level), companies(name)')
-    .eq('custom_roles.level', 'support_agent');
-  if (error) return res.status(500).json({ error: error.message });
-  const rows = (ucr || []).filter(r => r.is_active);
-  const ids = [...new Set(rows.map(r => r.user_id))];
-  const [names, clientRows] = await Promise.all([
-    namesOf(ids),
-    ids.length
-      ? supabaseAdmin.from('support_agent_clients').select('user_id, client_name').in('user_id', ids)
-      : Promise.resolve({ data: [] }),
-  ]);
-  const clientsBy = {};
-  (clientRows.data || []).forEach(r => { (clientsBy[r.user_id] = clientsBy[r.user_id] || []).push(r.client_name); });
-  res.json({
-    agents: ids.map(id => ({
-      user_id: id, name: names[id] || 'Unknown',
-      company: rows.find(r => r.user_id === id)?.companies?.name || null,
-      clients: (clientsBy[id] || []).sort(),
-    })).sort((a, b) => a.name.localeCompare(b.name)),
-  });
+  res.json({ agents: await agentRoster() });
+}));
+
+// ── GET /support/active-clients -- the clients support agents are working ───
+// A client is "active for support" when at least one ACTIVE support agent has
+// it ticked in Agents & Clients. Per client: who works it, how many policies it
+// holds (post-dates excluded, like every list on this desk) and where its
+// retention cases stand. Counts are head queries: no rows leave the database.
+router.get('/active-clients', gate(async (req, res, access) => {
+  if (!access.isViewer) return res.status(403).json({ error: 'Not permitted' });
+  const by = clientAgents(await agentRoster());
+  const count = async (q) => {
+    const { count: n, error } = await q;
+    if (error) throw new Error(error.message);
+    return n || 0;
+  };
+  const sales = () => excludePostDate(supabaseAdmin.from('sales').select('id', { count: 'exact', head: true }));
+  const cases = () => supabaseAdmin.from('retention_cases').select('id', { count: 'exact', head: true });
+  const clients = await Promise.all(Object.keys(by).sort().map(async (name) => {
+    const [cancelled, active, inProgress, saved, lost] = await Promise.all([
+      count(sales().eq('client_name', name).in('status', CANCELLED)),
+      count(sales().eq('client_name', name).eq('status', 'closed_won')),
+      count(cases().eq('client_name', name).eq('status', 'open')),
+      count(cases().eq('client_name', name).eq('status', 'saved')),
+      count(cases().eq('client_name', name).eq('status', 'lost')),
+    ]);
+    return { client_name: name, agents: by[name], cancelled, active, in_progress: inProgress, saved, lost };
+  }));
+  res.json({ clients });
 }));
 
 // ── PUT /support/agents/:userId/clients -- set an agent's clients ───────────

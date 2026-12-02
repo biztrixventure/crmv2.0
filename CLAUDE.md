@@ -1571,3 +1571,20 @@ lead-id search; three faults, no migration.
   undo first). This narrows 363's "never deleted": an undone upload has nothing
   left in the desk, and test files were cluttering the history.
 - Tested 2026-12-01: 36 checks, cleaned up. NOT clicked through in a browser.
+
+### Support Reports: Client Policies (2026-12-02)
+Support Reports -> **Client Policies** (`components/Support/ClientPolicies.jsx`).
+No migration.
+- **A client is "active for support" when an ACTIVE support agent has it ticked**
+  in Agents & Clients (`clientAgents(await agentRoster())` in
+  `routes/support.js`). `GET /support/active-clients` (viewers only) lists each
+  one with its agents, cancelled / active policy counts and its cases
+  (in progress / saved / not saved). Counts are head queries.
+- The policy list under it is the agents' own endpoint and grid:
+  `GET /support/policies?clients_active=true` + `PolicyGrid` / `Legend`
+  (exported from `SupportWorkspace.jsx`). The switch is ANDed with the caller's
+  scope, so it narrows and never widens; no active client = impossible filter.
+- `agentRoster()` is the one roster: `/agents` and the active-client list both
+  read it.
+- Checked read-only against the live DB (one active client, 4 agents, 392
+  policies = cancelled + active). NOT clicked through in a browser.
