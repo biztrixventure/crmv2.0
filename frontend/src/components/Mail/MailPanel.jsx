@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import client from '../../api/client';
+import { downloadUrl } from '../../utils/attachmentUrl';
 import { useAuth } from '../../contexts/AuthContext';
 import RichTextEditor from '../UI/RichTextEditor';
 import RichView from '../UI/RichView';
@@ -394,7 +395,7 @@ function ThreadView({ threadId, meId, onBack, onCompose, refreshUnread }) {
             {(e.attachments || []).length > 0 && (
               <div className="flex flex-wrap gap-2 mt-2">
                 {e.attachments.map((a, i) => (
-                  <a key={i} href={a.url} target="_blank" rel="noreferrer" download={a.name}
+                  <a key={i} href={downloadUrl(a.url, a.name)} target="_blank" rel="noreferrer" download={a.name}
                     className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg hover:opacity-80"
                     style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', color: 'var(--color-primary-600)' }}>
                     <Download size={11} /> {a.name}

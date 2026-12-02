@@ -1,4 +1,5 @@
 import { memo, useMemo, useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
+import { downloadUrl } from '../../utils/attachmentUrl';
 import { ArrowLeft, Lock, MoreVertical, Pencil, Trash2, Check, CheckCheck, AlertCircle, Megaphone, FileText, Download, Settings, Reply, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { useChat } from '../../hooks/useChat';
@@ -36,7 +37,6 @@ const TypingDots = ({ names }) => (
 // image set the bubble's width and pushed the whole row off-screen. min() keeps
 // the desktop size and lets the phone clamp it.
 const MEDIA_MAX = 'min(260px, 58vw)';
-
 const Attachment = ({ a, mine }) => {
   if (a.kind === 'image') {
     return (
@@ -46,7 +46,7 @@ const Attachment = ({ a, mine }) => {
     );
   }
   return (
-    <a href={a.url} target="_blank" rel="noopener noreferrer" download
+    <a href={downloadUrl(a.url, a.name)} target="_blank" rel="noopener noreferrer" download={a.name}
       className="flex items-center gap-2 px-2.5 py-2 rounded-lg transition-opacity hover:opacity-90"
       style={{ backgroundColor: mine ? 'rgba(255,255,255,0.18)' : 'var(--color-bg-secondary)', border: mine ? 'none' : '1px solid var(--color-border)' }}>
       <FileText size={16} style={{ color: mine ? 'white' : 'var(--color-primary-600)' }} />
