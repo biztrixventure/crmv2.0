@@ -1122,7 +1122,9 @@ screens in `components/Support/`.
   or `lost`, and back to `open` by Reopen. Every call is a `retention_calls`
   row: outcome key (catalog `OUTCOMES` in the route, served by `/support/me`),
   the agent's typed story, optional follow-up time (`datetime-local` -> UTC).
-- **THE SUPPORT DESK NEVER CHANGES A SALE** (mig 357). 355-356 had compliance
+- **THE SUPPORT DESK NEVER CHANGES A SALE** (mig 357) -- with ONE exception since
+  2026-12-03: an agent may cancel an ACTIVE policy (see "Support desk: follow-up
+  count, cancel, notes" below). 355-356 had compliance
   approve a save and reinstate the policy; the operator removed that step.
   `pending_approval` / `approved` / `returned`, the `reinstated_*` columns and
   the `reinstated` timeline event are still in the database, unused.
@@ -1588,3 +1590,53 @@ No migration.
   read it.
 - Checked read-only against the live DB (one active client, 4 agents, 392
   policies = cancelled + active). NOT clicked through in a browser.
+
+### Support desk: follow-up count, cancel, notes (mig 365, applied 2026-12-03)
+- **The number of first-monthly follow-ups is a setting**, not a constant:
+  `business_config` `support.first_monthly` = `{ days: [7, 3, 1] }`, set in
+  Support Reports -> **Follow-up Setup** (superadmin / support manager,
+  `PUT /support/first-monthly/setup`). `fm.loadFollowUps()` is the list in
+  force; `fm.FOLLOW_UPS` / `fm.STEPS` are only the DEFAULT. A step is named by
+  POSITION (`fu1`..`fuN`), so lowering N hides columns and deletes nothing;
+  raising it shows them again. `cleanDays()` refuses anything but 1-10 whole
+  days, strictly descending, and a bad saved value falls back to the default.
+  365 widened the `step` CHECK to `^(fu[1-9][0-9]?|final)$`.
+- The screens draw their columns from the SERVER's `follow_ups` (`/me` and each
+  `/first-monthly` answer). Never hardcode `fu1..fu3` again. `fm.stepLabel()`
+  names a step that is no longer shown, for the policy History.
+- **First Monthly tabs**: Due today / Approved / Declined / Other / All, by
+  `finalGroup()` (approved = `PAID_KEYS`, other = `NEUTRAL_KEYS`, declined = the
+  rest). A policy with no status yet is in Due / All only.
+- **The date boxes filter the POLICY date** (`by: 'policy'`). With no dates the
+  list is still the monthly window (today -7..+7), which is what
+  `runFirstMonthlyDigest` counts -- keep those two the same or "Due today" and
+  the reminder disagree.
+- **Filters survive opening a policy**: FirstMonthly is unmounted while a policy
+  is open, so its tab / dates / search live in the parent's `fmKeep` ref
+  (`keep` prop), written during render.
+- **A declined 1st Monthly Status puts the policy on the Delinquent tab**
+  (`from: 'status'`, beside the report's `from: 'report'` rows): active policies
+  only, not repeated when the report already has them. Changing the status to
+  anything not declined takes it off. The status is editable from the
+  Delinquent tab too -- one dialog, `StepDialog.jsx`, for both lists.
+- **THE ONE PLACE THE DESK CHANGES A SALE**: `POST /support/policies/:id/cancel`
+  (date + reason from the `cancellation_reasons` catalog). It does not write
+  the sale: it calls `complianceUpdateSale()` -- the body of
+  `POST /sales/:id/compliance`, extracted in `routes/sales.js` and exported as
+  `router.complianceUpdateSale` -- so status, cancellation date / reason,
+  edit_history, policy timeline and the managers' notification are compliance's
+  own. Narrower on purpose: `closed_won` -> `cancelled` only, the agent's own
+  clients, no payout fields, and back-to-active stays with compliance. UI: a
+  dropdown in the Status column of the Active list (`PolicyGrid` `onCancel`) and
+  Cancel Policy on the policy screen; both open `CancelPolicyDialog.jsx`.
+- **`support_notes`** (365): a comment or a "policy update call" written
+  WITHOUT a retention call -- no case, no claim, so a customer who rang to
+  change their miles does not land in In Progress.
+  `POST /support/policies/:id/notes`; shown in the policy History (kind
+  `note`), in First Monthly's Comments column, and counted in the Agent Report
+  (`policy_updates`, `comments`). Buttons: Policy Update / Comment on the
+  policy toolbar and on each First Monthly row.
+- Tested 2026-12-03: 46 in-process checks on the live DB (one note written and
+  removed; the setting moved 3 -> 4 -> 2 -> 3 and its row removed). The cancel
+  route was tested for every REFUSAL only -- no policy was cancelled by the
+  build. NOT clicked through in a browser.

@@ -252,6 +252,20 @@ async function taggableClosers() {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// The reasons a policy can be cancelled for: the same catalog compliance picks
+// from (business_config 'cancellation_reasons'), enabled entries only.
+async function cancelReasons() {
+  const raw = await getConfig(null, 'cancellation_reasons', []);
+  return (Array.isArray(raw) ? raw : []).filter(r => r && r.key && r.enabled !== false)
+    .map(r => ({ key: r.key, label: r.label || r.key }));
+}
+// A line written on a policy without logging a retention call (mig 365).
+const NOTE_KINDS = [
+  { key: 'comment',       label: 'Comment' },
+  { key: 'policy_update', label: 'Policy update call' },
+];
+const NOTE_LABEL = Object.fromEntries(NOTE_KINDS.map(k => [k.key, k.label]));
+
 // ── GET /support/my-access -- may I open the admin view? ────────────────────
 // NOT behind gate(): every shell asks this to decide whether to show Support
 // Reports, and for most people the answer is simply no. The token cannot
@@ -273,7 +287,14 @@ router.get('/me', gate(async (req, res, access) => {
     manager: access.isManager,
     outcomes: OUTCOMES,
     actions: ACTIONS,
-    first_monthly: { follow_ups: fm.FOLLOW_UPS, results: fm.FU_RESULTS, statuses: fm.FINAL_STATUSES },
+    can_cancel: access.canWork,             // active -> cancelled, like compliance
+    can_setup: access.canColors,            // how many first-monthly follow-ups
+    cancel_reasons: await cancelReasons(),
+    note_kinds: NOTE_KINDS,
+    first_monthly: {
+      follow_ups: await fm.loadFollowUps(), results: fm.FU_RESULTS, statuses: fm.FINAL_STATUSES,
+      default_days: fm.DEFAULT_DAYS, max_follow_ups: fm.MAX_FOLLOW_UPS,
+    },
     colors: await loadColors(),
     default_colors: DEFAULT_COLORS,
   });
@@ -440,9 +461,14 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
   const fmLogRes = await supabaseAdmin.from('first_monthly_step_log').select('*')
     .eq('sale_id', sale.id).order('changed_at', { ascending: true }).limit(200);
   const fmLog = fmLogRes.data || [];
-  const fmStepLabel = (step) => (step === 'final' ? '1st Monthly status' : (fm.FOLLOW_UPS.find(f => f.step === step)?.label || step));
+  const fmStepLabel = fm.stepLabel;
+  // Comments and policy-update calls (mig 365). Missing table reads as none.
+  const notesRes = await supabaseAdmin.from('support_notes').select('id, kind, note, agent_id, created_at')
+    .eq('sale_id', sale.id).order('created_at', { ascending: false }).limit(200);
+  const notes = notesRes.data || [];
   const names = await namesOf([
     ...fmLog.map(x => x.changed_by),
+    ...notes.map(x => x.agent_id),
     ...fmSteps.map(x => x.agent_id),
     sale.closer_id, sale.fronter_id,
     ...cases.map(c => c.agent_id), ...calls.map(c => c.agent_id), ...events.map(e => e.actor_id),
@@ -471,8 +497,9 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
     history: events.map(e => ({ ...e, actor_name: names[e.actor_id] || null })),
     first_monthly: fmSteps.map(x => ({
       ...x, agent_name: names[x.agent_id] || null, result_label: fm.labelOf(x.step, x.result),
-      step_label: x.step === 'final' ? '1st Monthly status' : (fm.FOLLOW_UPS.find(f => f.step === x.step)?.label || x.step),
+      step_label: fmStepLabel(x.step),
     })),
+    notes: notes.map(n => ({ ...n, kind_label: NOTE_LABEL[n.kind] || n.kind, agent_name: names[n.agent_id] || null })),
     first_monthly_log: fmLog.map(x => ({
       id: x.id, step: x.step, step_label: fmStepLabel(x.step), changed_at: x.changed_at, note: x.note,
       old_result: x.old_result, old_label: x.old_result ? fm.labelOf(x.step, x.old_result) : null,
@@ -486,6 +513,10 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
     // Can THIS caller log a call right now, and if not, why.
     work: {
       can: access.canWork && (!live || live.agent_id === req.user.id),
+      // A comment, a policy-update call and a cancellation are not retention
+      // work, so they do not need the customer to be this agent's.
+      can_note: access.canWork,
+      can_cancel: access.canWork && sale.status === 'closed_won',
       reason: !access.canWork ? 'view_only' : live && live.agent_id !== req.user.id ? 'other_agent' : null,
       held_by: live && live.agent_id !== req.user.id ? (names[live.agent_id] || 'another agent') : null,
     },
@@ -554,6 +585,69 @@ router.post('/policies/:saleId/calls', gate(async (req, res, access) => {
   }).eq('id', live.id).select('*').single();
 
   res.json({ call, case: updated || live });
+}));
+
+// ── POST /support/policies/:saleId/notes -- a comment or a policy-update call ─
+// { kind: comment | policy_update, note }. NOT a retention call: it opens no
+// case and claims no customer, so an agent can record "rang to update the
+// miles" without that customer landing in In Progress. Never touches the sale.
+router.post('/policies/:saleId/notes', gate(async (req, res, access) => {
+  if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can add a note' });
+  if (!safeUuid(req.params.saleId)) return res.status(404).json({ error: 'Policy not found' });
+  const kind = String(req.body?.kind || 'comment');
+  const note = String(req.body?.note || '').trim().slice(0, 4000);
+  if (!NOTE_LABEL[kind]) return res.status(400).json({ error: 'Unknown note type' });
+  if (note.length < 3) return res.status(400).json({ error: 'Write the note' });
+  const { data: sale } = await supabaseAdmin.from('sales')
+    .select('id, client_name, customer_name, reference_no, policy_number').eq('id', req.params.saleId).maybeSingle();
+  if (!mayTouchSale(sale, access)) return res.status(404).json({ error: 'Policy not found' });
+  const { data, error } = await supabaseAdmin.from('support_notes').insert({
+    sale_id: sale.id, kind, note, agent_id: req.user.id,
+    client_name: sale.client_name, customer_name: sale.customer_name,
+    reference_no: sale.policy_number || sale.reference_no,
+  }).select('*').single();
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ note: { ...data, kind_label: NOTE_LABEL[kind] } });
+}));
+
+// ── POST /support/policies/:saleId/cancel -- an ACTIVE policy is cancelled ──
+// { cancellation_date: YYYY-MM-DD, cancellation_reason_key, note }.
+// This is the ONE place the support desk changes a sale. It does not write the
+// sale itself: it calls compliance's own update (complianceUpdateSale in
+// routes/sales.js), so the status, the cancellation date and reason, the audit
+// entry, the policy timeline and the managers' notification are exactly what a
+// compliance cancellation produces. Narrower than compliance's door on
+// purpose: only closed_won -> cancelled, only the agent's own clients, and no
+// payout fields. Putting a policy back to active stays with compliance.
+router.post('/policies/:saleId/cancel', gate(async (req, res, access) => {
+  if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can cancel a policy here' });
+  if (!safeUuid(req.params.saleId)) return res.status(404).json({ error: 'Policy not found' });
+  const date = String(req.body?.cancellation_date || '').trim();
+  const reasonKey = String(req.body?.cancellation_reason_key || '').trim();
+  const note = String(req.body?.note || '').trim().slice(0, 2000);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Pick the cancellation date' });
+  if (date > todayEt()) return res.status(400).json({ error: 'The cancellation date cannot be in the future' });
+  if (!(await cancelReasons()).some(r => r.key === reasonKey)) return res.status(400).json({ error: 'Pick the cancellation reason' });
+
+  const { data: sale } = await supabaseAdmin.from('sales')
+    .select('id, client_name, status, sale_date').eq('id', req.params.saleId).maybeSingle();
+  if (!mayTouchSale(sale, access)) return res.status(404).json({ error: 'Policy not found' });
+  if (sale.status !== 'closed_won') return res.status(409).json({ error: 'Only an active policy can be cancelled here', code: 'NOT_ACTIVE' });
+  if (sale.sale_date && date < String(sale.sale_date).slice(0, 10)) {
+    return res.status(400).json({ error: 'The cancellation date cannot be before the policy date' });
+  }
+
+  const out = await require('./sales').complianceUpdateSale({
+    id: sale.id, userId: req.user.id, historyRole: access.role, editorLabel: 'Support',
+    body: {
+      status: 'cancelled', cancellation_date: date, cancellation_reason_key: reasonKey,
+      reason: note ? `Support: ${note}` : 'Cancelled by the support desk',
+    },
+  });
+  if (out.code !== 200) return res.status(out.code).json(out.json);
+  logger.info('SUPPORT', `policy ${sale.id} cancelled (${date}, ${reasonKey}) by ${req.user.id}`);
+  const u = out.json.sale;
+  res.json({ policy: { id: u.id, status: u.status, cancellation_date: u.cancellation_date, cancellation_reason_key: u.cancellation_reason_key } });
 }));
 
 // ── POST /support/cases/:id/status -- saved | lost | open ───────────────────
@@ -707,21 +801,65 @@ router.post('/tags/:id/done', asyncHandler(async (req, res) => {
 // ── GET /support/first-monthly -- policies whose first monthly is coming ────
 // view = due (a call or the final status is owed today) | all.
 // date_from / date_to bound the FIRST MONTHLY DATE, not the sale date.
+// PUT /support/first-monthly/setup { days: [7, 3, 1] } -- how many follow-up
+// calls there are and how many days before the first monthly each one is.
+// { reset: true } goes back to 7 / 3 / 1. Lowering the number hides the later
+// columns; nothing already logged is deleted, and raising it shows them again.
+router.put('/first-monthly/setup', gate(async (req, res, access) => {
+  if (!access.canColors) return res.status(403).json({ error: 'Only a superadmin or a support manager can change the follow-ups' });
+  const days = req.body?.reset ? fm.DEFAULT_DAYS : fm.cleanDays(req.body?.days);
+  if (!days) {
+    return res.status(400).json({ error: `Set 1 to ${fm.MAX_FOLLOW_UPS} follow-ups. Each one needs a whole number of days (0 to 90) and must be closer to the payment date than the one before it, e.g. 7, 3, 1.` });
+  }
+  await setConfig('global', 'support.first_monthly', { days }, req.user.id);
+  logger.info('SUPPORT', `first-monthly follow-ups set to [${days.join(', ')}] by ${req.user.id}`);
+  res.json({ follow_ups: fm.buildFollowUps(days) });
+}));
+
+// view = due | approved | declined | other | all (the last four by the 1st
+// Monthly Status). date_from / date_to bound the POLICY date (sale date); with
+// neither, the list is the working window it always was -- first monthly dates
+// from a week ago to a week ahead -- so "Due today" and the daily reminder
+// count the same customers.
+const FM_VIEWS = ['due', 'approved', 'declined', 'other', 'all'];
 router.get('/first-monthly', gate(async (req, res, access) => {
   const today = todayEt();
   const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
-  const from = ok(req.query.date_from) ? req.query.date_from : fm.addDays(today, -7);
-  const to   = ok(req.query.date_to)   ? req.query.date_to   : fm.addDays(today, 7);
-  const view = req.query.view === 'all' ? 'all' : 'due';
+  const byPolicy = ok(req.query.date_from) || ok(req.query.date_to);
+  const from = byPolicy ? (ok(req.query.date_from) ? req.query.date_from : '2000-01-01') : fm.addDays(today, -7);
+  const to   = byPolicy ? (ok(req.query.date_to) ? req.query.date_to : today) : fm.addDays(today, 7);
+  const view = FM_VIEWS.includes(req.query.view) ? req.query.view : 'due';
+  const followUps = await fm.loadFollowUps();
+  const stepKeys = fm.stepsOf(followUps);
   let rows;
   try {
     rows = await fm.listFirstMonthly({
-      clients: access.clients, from, to, today,
+      clients: access.clients, from, to, today, followUps, by: byPolicy ? 'policy' : 'monthly',
       client: String(req.query.client || '').trim(), search: String(req.query.search || '').trim(),
     });
   } catch (e) { return res.status(500).json({ error: e.message }); }
-  const names = await namesOf(rows.flatMap(r => fm.STEPS.map(k => r.steps[k].agent_id)));
-  rows.forEach(r => fm.STEPS.forEach(k => { r.steps[k].agent_name = names[r.steps[k].agent_id] || null; }));
+  const names = await namesOf(rows.flatMap(r => stepKeys.map(k => r.steps[k].agent_id)));
+  rows.forEach(r => stepKeys.forEach(k => { r.steps[k].agent_name = names[r.steps[k].agent_id] || null; }));
+  // The latest comment / policy-update line on each policy (mig 365). A missing
+  // table (backend ahead of 365) reads as none.
+  const noteBy = {};
+  {
+    const ids = rows.map(r => r.id);
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data: ns } = await supabaseAdmin.from('support_notes')
+        .select('sale_id, kind, note, agent_id, created_at').in('sale_id', ids.slice(i, i + 200))
+        .order('created_at', { ascending: false }).limit(2000);
+      (ns || []).forEach(n => {
+        const cur = (noteBy[n.sale_id] = noteBy[n.sale_id] || { count: 0, last: null });
+        cur.count++; if (!cur.last) cur.last = n;
+      });
+    }
+    const noteNames = await namesOf(Object.values(noteBy).map(n => n.last?.agent_id));
+    rows.forEach(r => {
+      const n = noteBy[r.id];
+      r.notes = n ? { count: n.count, last: { ...n.last, kind_label: NOTE_LABEL[n.last.kind] || n.last.kind, agent_name: noteNames[n.last.agent_id] || null } } : null;
+    });
+  }
   // Who is behind, according to the client's latest Delinquent report.
   const lateBy = {};
   const rowIds = rows.map(r => r.id);
@@ -733,15 +871,20 @@ router.get('/first-monthly', gate(async (req, res, access) => {
   }
   rows.forEach(r => { r.delinquent = lateBy[r.id] || null; });
   const due = rows.filter(r => r.needs_action);
+  const inGroup = (g) => rows.filter(r => r.group === g);
   res.json({
-    range: { date_from: from, date_to: to }, today, view,
+    // null = no policy dates were picked: the default working window.
+    range: byPolicy ? { date_from: ok(req.query.date_from) ? from : '', date_to: ok(req.query.date_to) ? to : '' } : null,
+    window: { date_from: from, date_to: to, by: byPolicy ? 'policy' : 'monthly' },
+    today, view, follow_ups: followUps,
     total: rows.length, due_count: due.length,
-    policies: view === 'due' ? due : rows,
+    counts: { due: due.length, approved: inGroup('approved').length, declined: inGroup('declined').length, other: inGroup('other').length, all: rows.length },
+    policies: view === 'due' ? due : view === 'all' ? rows : inGroup(view),
   });
 }));
 
 // ── POST /support/first-monthly/:saleId/steps -- log one call / the status ──
-// { step: fu1|fu2|fu3|final, result, note }. Logging the same step again
+// { step: fu1..fuN|final, result, note }. Logging the same step again
 // corrects it. Never touches the sale.
 router.post('/first-monthly/:saleId/steps', gate(async (req, res, access) => {
   if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can log a first-monthly call' });
@@ -749,7 +892,7 @@ router.post('/first-monthly/:saleId/steps', gate(async (req, res, access) => {
   const step = String(req.body?.step || '');
   const result = String(req.body?.result || '');
   const note = String(req.body?.note || '').trim().slice(0, 2000);
-  if (!fm.STEPS.includes(step)) return res.status(400).json({ error: 'Unknown step' });
+  if (!fm.stepsOf(await fm.loadFollowUps()).includes(step)) return res.status(400).json({ error: 'Unknown step' });
   if (!fm.validResult(step, result)) return res.status(400).json({ error: step === 'final' ? 'Pick the payment status' : 'Pick how the call ended' });
   if (result === 'other' && note.length < 3) return res.status(400).json({ error: 'Write a note for "Other"' });
 
@@ -892,7 +1035,34 @@ router.get('/delinquent', gate(async (req, res, access) => {
   }
   const out = rows
     .filter(r => (r.sale_id && saleBy[r.sale_id]) || (access.clients === null && !r.sale_id))
-    .map(r => ({ ...r, sale: saleBy[r.sale_id] || null, final: finalBy[r.sale_id] || null }));
+    .map(r => ({ ...r, sale: saleBy[r.sale_id] || null, final: finalBy[r.sale_id] || null, from: 'report' }));
+
+  // A policy whose 1st Monthly Status is a DECLINE is behind too, whether or
+  // not the client's report has caught up with it: it is listed here the moment
+  // an agent (or a payment report) sets that status, and leaves when the status
+  // is changed to something else. A policy already on the report is not
+  // repeated, and a cancelled one has nothing left to collect.
+  const onReport = new Set(rows.map(r => r.sale_id).filter(Boolean));
+  const { data: declined } = await supabaseAdmin.from('first_monthly_steps')
+    .select('sale_id, result, source, note, done_at').eq('step', 'final').in('result', fm.DECLINED_KEYS)
+    .order('done_at', { ascending: false }).limit(2000);
+  const extra = (declined || []).filter(d => d.sale_id && !onReport.has(d.sale_id));
+  const extraSales = {};
+  for (let i = 0; i < extra.length; i += 100) {
+    const { data: s } = await scopeSales(supabaseAdmin.from('sales').select(SALE_LIST_COLS), access)
+      .in('id', extra.slice(i, i + 100).map(d => d.sale_id)).eq('status', 'closed_won');
+    (s || []).forEach(x => { extraSales[x.id] = x; });
+  }
+  extra.forEach(d => {
+    const sale = extraSales[d.sale_id];
+    if (!sale) return;
+    out.push({
+      sale_id: sale.id, policy_number: sale.policy_number || sale.reference_no, customer_name: sale.customer_name,
+      days_delinquent: null, next_due_date: null, due_amount: null, total_due: null, payments_made: null,
+      payment_method: null, decline_message: null, administrator: null, updated_at: d.done_at,
+      sale, final: { ...d, result_label: fm.labelOf('final', d.result) }, from: 'status',
+    });
+  });
   const { data: last } = await supabaseAdmin.from('support_report_uploads')
     .select('uploaded_at, file_name').eq('kind', 'delinquent').is('undone_at', null).order('uploaded_at', { ascending: false }).limit(1);
   res.json({ rows: out, total: out.length, last_upload: (last || [])[0] || null });
@@ -935,12 +1105,20 @@ router.get('/reports', gate(async (req, res, access) => {
     pageAll(() => who(supabaseAdmin.from('first_monthly_steps').select('id, step, result, agent_id, done_at')
       .gte('done_at', from).lte('done_at', to)).order('done_at', { ascending: false })),
   ]);
+  // Policy-update calls and comments (mig 365). Its own read, so a backend that
+  // is ahead of the migration still serves the rest of the report.
+  let notes = [];
+  try {
+    notes = await pageAll(() => who(supabaseAdmin.from('support_notes').select('id, kind, agent_id, created_at')
+      .gte('created_at', from).lte('created_at', to)).order('created_at', { ascending: false }));
+  } catch (_) { notes = []; }
 
   const fromMs = Date.parse(from), toMs = Date.parse(to);
   const inWin = (t) => { if (!t) return false; const ms = Date.parse(t); return ms >= fromMs && ms <= toMs; };
   const blank = () => ({
     calls: 0, customers: 0, opened: 0, saved: 0, lost: 0, in_progress: 0, tags: 0,
     cancel_requests: 0, refunds: 0, guided: 0, fm_calls: 0, fm_agreed: 0, fm_closed: 0,
+    policy_updates: 0, comments: 0,
   });
   const by = {};
   const row = (id) => (by[id] = by[id] || { ...blank(), _cust: new Set() });
@@ -965,6 +1143,7 @@ router.get('/reports', gate(async (req, res, access) => {
     if (c.status === 'open') r.in_progress++;
   });
   tags.forEach(t => { row(t.tagged_by).tags++; });
+  notes.forEach(n => { if (n.agent_id) row(n.agent_id)[n.kind === 'policy_update' ? 'policy_updates' : 'comments']++; });
 
   const names = await namesOf(Object.keys(by));
   const agents = Object.entries(by).map(([id, r]) => {

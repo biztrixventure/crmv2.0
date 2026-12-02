@@ -6,8 +6,12 @@
 // uploads the report (Support Reports -> Report Files) and it replaces the
 // previous list, so a customer who has paid drops off on the next upload.
 //
+// A policy whose 1st Monthly Status is a DECLINE is listed too, without
+// waiting for the report: the row is marked "status" and has no days / amounts.
+// Changing that status to Approved (here, or on First Monthly) takes it off.
+//
 // An agent sees their own clients' policies. Click the customer to open the
-// policy and log the call.
+// policy and log the call; click the status to change it (canWork).
 // ============================================================================
 import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Download } from 'lucide-react';
@@ -15,8 +19,10 @@ import client from '../../api/client';
 import { SortTh, useClientSort } from './sxSort';
 import { day, dateTime, money, errText } from './supportFormat';
 import { fmTone } from './fmTone';
+import StepDialog from './StepDialog';
 
-export default function Delinquent({ onOpenSale, onExport }) {
+export default function Delinquent({ me, canWork = false, onOpenSale, onExport }) {
+  const [edit, setEdit] = useState(null);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -37,15 +43,16 @@ export default function Delinquent({ onOpenSale, onExport }) {
     days: (r) => r.days_delinquent, next_due: (r) => r.next_due_date, due: (r) => Number(r.due_amount) || 0,
     total: (r) => Number(r.total_due) || 0, made: (r) => r.payments_made, method: (r) => r.payment_method,
     reason: (r) => r.decline_message, admin: (r) => r.administrator, status: (r) => r.final?.result_label,
+    from: (r) => r.from,
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
   const name = (r) => r.sale?.customer_name || r.customer_name || '(no name)';
 
   const exportRows = () => onExport(
     'delinquent.csv',
-    ['Policy #', 'Customer', 'CLI', 'Client', 'Days delinquent', 'Next due date', 'Current due', 'Total due', 'Payments made', 'Payment method', 'Decline message', 'Administrator', '1st Monthly Status'],
+    ['Policy #', 'Customer', 'CLI', 'Client', 'Days delinquent', 'Next due date', 'Current due', 'Total due', 'Payments made', 'Payment method', 'Decline message', 'Administrator', '1st Monthly Status', 'Listed because'],
     rows.sorted.map((r) => [r.policy_number, name(r), r.sale?.customer_phone || '', r.sale?.client_name || '', r.days_delinquent ?? '', day(r.next_due_date),
-      r.due_amount ?? '', r.total_due ?? '', r.payments_made ?? '', r.payment_method, r.decline_message, r.administrator, r.final?.result_label || '']),
+      r.due_amount ?? '', r.total_due ?? '', r.payments_made ?? '', r.payment_method, r.decline_message, r.administrator, r.final?.result_label || '', r.from === 'status' ? '1st Monthly Status is declined' : 'Delinquent report']),
   );
 
   return (
@@ -61,7 +68,8 @@ export default function Delinquent({ onOpenSale, onExport }) {
       <div className="sx-body" style={{ paddingTop: 8 }}>
         {error && <div className="sx-note bad">{error}</div>}
         <div className="sx-hint" style={{ marginBottom: 6 }}>
-          These customers are behind on their payment, per the client&apos;s report. The list is replaced each time a new report is uploaded.
+          These customers are behind on their payment: everyone on the client&apos;s latest Delinquent report, plus every policy whose
+          1st Monthly Status is a decline (marked <b>status</b>).{canWork ? ' Click a status to change it; Approved takes a status row off this list.' : ''}
         </div>
         <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 300px)' }}>
           <table className="sx-grid">
@@ -80,14 +88,15 @@ export default function Delinquent({ onOpenSale, onExport }) {
                 <SortTh label="Decline message" k="reason" {...th} />
                 <SortTh label="Administrator" k="admin" {...th} />
                 <SortTh label="1st Monthly Status" k="status" {...th} />
+                <SortTh label="From" k="from" {...th} title="Why the customer is on this list" />
               </tr>
             </thead>
             <tbody>
               {!loading && rows.sorted.length === 0 && (
-                <tr><td colSpan={13}><div className="sx-empty">Nobody is on the delinquent list.</div></td></tr>
+                <tr><td colSpan={14}><div className="sx-empty">Nobody is on the delinquent list.</div></td></tr>
               )}
               {rows.sorted.map((r) => (
-                <tr key={r.policy_number}>
+                <tr key={`${r.from}-${r.sale_id || r.policy_number}`}>
                   <td className="nowrap">{r.policy_number}</td>
                   <td className="nowrap">
                     {onOpenSale && r.sale
@@ -97,7 +106,7 @@ export default function Delinquent({ onOpenSale, onExport }) {
                   </td>
                   <td className="nowrap">{r.sale?.customer_phone || ''}</td>
                   <td className="nowrap">{r.sale?.client_name || ''}</td>
-                  <td className="num fm-declined"><b>{r.days_delinquent ?? ''}</b></td>
+                  <td className={`num ${r.days_delinquent != null ? 'fm-declined' : ''}`}><b>{r.days_delinquent ?? ''}</b></td>
                   <td className="nowrap">{day(r.next_due_date)}</td>
                   <td className="num">{money(r.due_amount)}</td>
                   <td className="num">{money(r.total_due)}</td>
@@ -105,13 +114,29 @@ export default function Delinquent({ onOpenSale, onExport }) {
                   <td className="nowrap">{r.payment_method}</td>
                   <td className={r.decline_message ? 'fm-declined' : ''}>{r.decline_message}</td>
                   <td className="nowrap">{r.administrator}</td>
-                  <td className={`nowrap ${fmTone(r.final?.result)}`}>{r.final?.result_label || ''}{r.final?.source === 'file' && <span className="fm-file"> (file)</span>}</td>
+                  <td className={`nowrap ${fmTone(r.final?.result)}`}>
+                    {canWork && r.sale
+                      ? (
+                        <button type="button" className="fm-btn" onClick={() => setEdit({
+                          saleId: r.sale.id, step: 'final', stepLabel: '1st Monthly Status', customer: name(r), phone: r.sale.customer_phone,
+                          policy: r.policy_number, monthlyDate: r.sale.monthly_date && r.sale.monthly_date !== '-' ? r.sale.monthly_date : '',
+                          result: r.final?.result, note: r.final?.note,
+                        })}>{r.final?.result_label || 'Set status'}</button>
+                      )
+                      : (r.final?.result_label || '')}
+                    {r.final?.source === 'file' && <span className="fm-file"> (file)</span>}
+                  </td>
+                  <td className="nowrap">{r.from === 'status' ? 'status' : 'report'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+      {edit && me && (
+        <StepDialog target={edit} fmCfg={me.first_monthly || { results: [], statuses: [] }} onClose={() => setEdit(null)}
+          onSaved={async () => { setEdit(null); await load(); }} />
+      )}
     </>
   );
 }

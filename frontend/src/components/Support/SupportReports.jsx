@@ -15,7 +15,7 @@
 // paged). The server decides who may assign clients (routes/support.js);
 // `me.can_assign` only hides the button that would be refused anyway.
 // ============================================================================
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw, Download, Save } from 'lucide-react';
 import client from '../../api/client';
 import { logClientExport } from '../../utils/exportSpec';
@@ -24,6 +24,7 @@ import FirstMonthly from './FirstMonthly';
 import Delinquent from './Delinquent';
 import ReportFiles from './ReportFiles';
 import ClientPolicies from './ClientPolicies';
+import FollowUpSetup from './FollowUpSetup';
 import SupportColorStyle from './supportColors';
 import SupportColorsEditor from './SupportColorsEditor';
 import { SortTh, useClientSort } from './sxSort';
@@ -72,6 +73,8 @@ const AGENT_COLS = [
   // Support & Retention sheet + First Monthly sheet (mig 359)
   ['cancel_requests', 'Cancel requests', true], ['refunds', 'Refunds', true], ['guided', 'Guided', true],
   ['fm_calls', '1st monthly calls', true], ['fm_agreed', 'Agreed to pay', true], ['fm_closed', 'Monthly status set', true],
+  // Written without a retention call (mig 365)
+  ['policy_updates', 'Policy updates', true], ['comments', 'Comments', true],
 ];
 
 export default function SupportReports() {
@@ -86,6 +89,7 @@ export default function SupportReports() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [openSale, setOpenSale] = useState(null);
+  const fmKeep = useRef({});      // First Monthly's tab / dates / search, kept while a policy is open
 
   useEffect(() => {
     client.get('support/me')
@@ -109,7 +113,7 @@ export default function SupportReports() {
     if (!me) return;
     setLoading(true); setError('');
     try {
-      if (['colors', 'first_monthly', 'delinquent', 'files', 'client_policies'].includes(tab)) return;   // colours came with /me; the others load themselves
+      if (['colors', 'setup', 'first_monthly', 'delinquent', 'files', 'client_policies'].includes(tab)) return;   // colours came with /me; the others load themselves
       if (tab === 'agents') await loadAgents();
       else await loadReport();
     } catch (e) {
@@ -162,7 +166,7 @@ export default function SupportReports() {
     <div className="sx" style={{ minHeight: 420, border: '1px solid #a0a0a0' }}>
       <SupportColorStyle colors={me.colors} />
       <div className="sx-tabstrip" role="tablist" aria-label="Support reports">
-        {[...TABS, ...(me.can_colors ? [['colors', 'Colours']] : [])].map(([k, label]) => (
+        {[...TABS, ...(me.can_setup ? [['setup', 'Follow-up Setup']] : []), ...(me.can_colors ? [['colors', 'Colours']] : [])].map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className="sx-tab"
             onClick={() => { setTab(k); setOpenSale(null); }}>
             {label}
@@ -171,7 +175,7 @@ export default function SupportReports() {
       </div>
 
       {openSale ? (
-        <PolicyScreen key={openSale} saleId={openSale} outcomes={me.outcomes} actions={me.actions} mode="view"
+        <PolicyScreen key={openSale} saleId={openSale} outcomes={me.outcomes} actions={me.actions} noteKinds={me.note_kinds} mode="view"
           onBack={() => setOpenSale(null)} />
       ) : (
         <>
@@ -196,6 +200,7 @@ export default function SupportReports() {
                       <div className="sx-stat"><b>{t.fm_calls}</b>First-monthly calls</div>
                       <div className="sx-stat"><b>{t.fm_agreed}</b>Agreed to pay</div>
                       <div className="sx-stat"><b>{t.fm_closed}</b>Monthly status set</div>
+                      <div className="sx-stat"><b>{t.policy_updates}</b>Policy updates</div>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
                       <button type="button" className="sx-btn" disabled={!report.agents.length}
@@ -319,10 +324,15 @@ export default function SupportReports() {
           {tab === 'client_policies' && <ClientPolicies me={me} onOpenSale={setOpenSale} />}
 
           {tab === 'first_monthly' && (
-            <FirstMonthly me={me} canWork={false} onOpenSale={setOpenSale} onExport={exportCsv} />
+            <FirstMonthly me={me} canWork={false} keep={fmKeep.current} onOpenSale={setOpenSale} onExport={exportCsv} />
           )}
 
-          {tab === 'delinquent' && <Delinquent onOpenSale={setOpenSale} onExport={exportCsv} />}
+          {tab === 'delinquent' && <Delinquent me={me} onOpenSale={setOpenSale} onExport={exportCsv} />}
+
+          {tab === 'setup' && me.can_setup && (
+            <FollowUpSetup me={me}
+              onSaved={(follow_ups) => setMe((m) => ({ ...m, first_monthly: { ...m.first_monthly, follow_ups } }))} />
+          )}
 
           {tab === 'files' && <ReportFiles canUpload={!!me.can_upload} />}
 

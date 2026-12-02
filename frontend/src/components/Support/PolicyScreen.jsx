@@ -22,10 +22,12 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ArrowLeft, ChevronLeft, ChevronRight, PhoneCall, CheckCircle2, XCircle, RotateCcw,
-  RefreshCw, IdCard, Car, UserPlus,
+  RefreshCw, IdCard, Car, UserPlus, MessageSquarePlus, FilePen, Ban,
 } from 'lucide-react';
 import client from '../../api/client';
 import SxDialog from './SxDialog';
+import NoteDialog from './NoteDialog';
+import CancelPolicyDialog from './CancelPolicyDialog';
 import { SortTh, useClientSort } from './sxSort';
 import {
   money, day, dateTime, num, saleStatus, caseStatus, pretty, vehicle, localInputToIso, errText,
@@ -42,8 +44,10 @@ const Fld = ({ label, value, cls = '', span = '' }) => (
 
 export default function PolicyScreen({
   saleId, position, onPrev, onNext, onBack, onChanged,
-  outcomes = [], actions = [], mode = 'work',
+  outcomes = [], actions = [], mode = 'work', noteKinds = [], cancelReasons = [],
 }) {
+  const [noteFor, setNoteFor] = useState(null);     // comment / policy update, no call logged
+  const [cancelling, setCancelling] = useState(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -140,6 +144,11 @@ export default function PolicyScreen({
         pill: ['red', 'Delinquent'], cls: 'fm-row-declined',
       });
     }
+    // Comments and policy-update calls (mig 365): written without a retention call.
+    (data.notes || []).forEach((n) => rows.push({
+      id: `note-${n.id}`, at: n.created_at, kind: 'note', type: n.kind === 'policy_update' ? 'Policy Update' : 'Comment',
+      who: n.agent_name, what: n.kind_label, detail: n.note,
+    }));
     (data.history || []).forEach((h) => rows.push({
       id: `ev-${h.id}`, at: h.at, kind: 'policy', type: 'Policy', who: h.actor_name, what: pretty(h.event_type), detail: h.note,
     }));
@@ -216,7 +225,7 @@ export default function PolicyScreen({
     ['history', `History (${timeline.length})`],
     ['payments', 'Payments'],
   ];
-  const KINDS = [['', 'Everything'], ['call', 'Calls'], ['tag', 'Tags'], ['status', 'Saved / Not Saved'], ['fm', 'First Monthly'], ['pay', 'Payments (report)'], ['policy', 'Policy events']];
+  const KINDS = [['', 'Everything'], ['call', 'Calls'], ['tag', 'Tags'], ['status', 'Saved / Not Saved'], ['note', 'Comments / Policy updates'], ['fm', 'First Monthly'], ['pay', 'Payments (report)'], ['policy', 'Policy events']];
 
   return (
     <>
@@ -236,6 +245,12 @@ export default function PolicyScreen({
             <button type="button" className="sx-tool" onClick={() => open('call')} disabled={!canLog}><PhoneCall size={15} /> Log Call</button>
             <button type="button" className="sx-tool" onClick={() => open('tag')} disabled={!canLog}><UserPlus size={15} /> Tag Closer</button>
             <span className="sx-tool-sep" />
+            {/* Not retention work: no case is opened, the customer is not claimed. */}
+            <button type="button" className="sx-tool" disabled={!data.work?.can_note} title="The customer called to update the policy. Logged without starting a retention case."
+              onClick={() => setNoteFor({ saleId: p.id, customer: p.customer_name, kind: 'policy_update' })}><FilePen size={15} /> Policy Update</button>
+            <button type="button" className="sx-tool" disabled={!data.work?.can_note} title="Add a comment without logging a call"
+              onClick={() => setNoteFor({ saleId: p.id, customer: p.customer_name, kind: 'comment' })}><MessageSquarePlus size={15} /> Comment</button>
+            <span className="sx-tool-sep" />
             <button type="button" className="sx-tool" onClick={() => open('saved')} disabled={!mine || c?.status !== 'open'}><CheckCircle2 size={15} /> Customer Saved</button>
             <button type="button" className="sx-tool" onClick={() => open('lost')} disabled={!mine}><XCircle size={15} /> Not Saved</button>
             {mine && c?.status === 'saved' && (
@@ -243,6 +258,12 @@ export default function PolicyScreen({
                 onClick={() => run(() => client.post(`support/cases/${c.id}/status`, { status: 'open' }), 'Case is back In Progress.')}>
                 <RotateCcw size={15} /> Reopen
               </button>
+            )}
+            {data.work?.can_cancel && (
+              <>
+                <span className="sx-tool-sep" />
+                <button type="button" className="sx-tool" onClick={() => setCancelling(true)}><Ban size={15} /> Cancel Policy</button>
+              </>
             )}
           </>
         )}
@@ -433,6 +454,19 @@ export default function PolicyScreen({
           )}
         </div>
       </div>
+
+      {noteFor && (
+        <NoteDialog target={noteFor} kinds={noteKinds} onClose={() => setNoteFor(null)}
+          onSaved={async (k) => {
+            setNoteFor(null); setFlash(k === 'policy_update' ? 'Policy update logged.' : 'Comment added.');
+            await load(); setTab('history'); onChanged?.();
+          }} />
+      )}
+      {cancelling && (
+        <CancelPolicyDialog target={{ saleId: p.id, customer: p.customer_name, policy: p.policy_number || p.reference_no, saleDate: p.sale_date }}
+          reasons={cancelReasons} onClose={() => setCancelling(false)}
+          onDone={async () => { setCancelling(false); setFlash('Policy cancelled. It is now in the Cancelled tab.'); await load(); onChanged?.(); }} />
+      )}
 
       {dialog === 'call' && (
         <SxDialog title="Log Call" onClose={close} busy={busy}

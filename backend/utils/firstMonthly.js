@@ -18,14 +18,48 @@
 // ============================================================================
 const { supabaseAdmin } = require('../config/database');
 const { excludePostDate } = require('./postDate');
+const { getConfig } = require('./businessConfig');
 
-// The three calls. `days` = how many days before the first monthly date.
-const FOLLOW_UPS = [
-  { step: 'fu1', label: 'Follow up 1', days: 7, when: '1 week before' },
-  { step: 'fu2', label: 'Follow up 2', days: 3, when: '3 days before' },
-  { step: 'fu3', label: 'Follow up 3', days: 1, when: '1 day before' },
-];
+// The follow-up calls. `days` = how many days before the first monthly date.
+// HOW MANY there are is a setting (mig 365): the support admin picks the
+// number and the day of each in Support Reports -> Follow-up Setup, stored in
+// business_config 'support.first_monthly' as { days: [7, 3, 1] }. A step is
+// named by its POSITION (fu1, fu2, ...), so lowering the number only hides the
+// later columns -- their rows stay in first_monthly_steps and come back when
+// the number is raised again.
+const DEFAULT_DAYS = [7, 3, 1];
+const MAX_FOLLOW_UPS = 10;
+const whenLabel = (d) => (d === 0 ? 'on the day' : d === 7 ? '1 week before' : d === 14 ? '2 weeks before' : `${d} day${d === 1 ? '' : 's'} before`);
+const buildFollowUps = (days) => days.map((d, i) => ({
+  step: `fu${i + 1}`, label: `Follow up ${i + 1}`, days: d, when: whenLabel(d),
+}));
+// A saved setting is used only when it is sane: 1..10 whole numbers of days,
+// each call EARLIER than the next (strictly descending). Anything else falls
+// back to the default, so a bad value can never blank the list.
+function cleanDays(raw) {
+  const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.days) ? raw.days : null);
+  if (!list || list.length < 1 || list.length > MAX_FOLLOW_UPS) return null;
+  const days = list.map(Number);
+  if (days.some(d => !Number.isInteger(d) || d < 0 || d > 90)) return null;
+  for (let i = 1; i < days.length; i++) if (days[i] >= days[i - 1]) return null;
+  return days;
+}
+const FOLLOW_UPS = buildFollowUps(DEFAULT_DAYS);
 const STEPS = [...FOLLOW_UPS.map(f => f.step), 'final'];
+const stepsOf = (followUps) => [...followUps.map(f => f.step), 'final'];
+// The follow-ups in force right now.
+async function loadFollowUps() {
+  let raw = null;
+  try { raw = await getConfig(null, 'support.first_monthly', null); } catch (_) { /* default */ }
+  return buildFollowUps(cleanDays(raw) || DEFAULT_DAYS);
+}
+// A step's name, whether or not it is still shown ("Follow up 4" stays
+// readable in a policy's History after the number is lowered to 3).
+const stepLabel = (step) => {
+  if (step === 'final') return '1st Monthly status';
+  const m = /^fu(\d+)$/.exec(String(step || ''));
+  return m ? `Follow up ${m[1]}` : step;
+};
 
 // How a follow-up call ended. 'agreed' is the one that matters to the rule:
 // once the customer has agreed, the later calls are not needed (N/A).
@@ -70,6 +104,13 @@ const LEGACY_FINAL = {
 };
 // The payment went through: nobody needs to be called about it any more.
 const PAID_KEYS = ['approved', 'authorized'];
+// Says nothing about the charge either way.
+const NEUTRAL_KEYS = ['refund_request', 'other', 'file_closed', 'rescheduled', 'cancelled', 'no_response'];
+// Which First Monthly tab a status belongs in: approved | declined | other.
+// null = no status yet. A declined one is also what puts a policy on the
+// Delinquent tab without waiting for the client's report.
+const finalGroup = (key) => (!key ? null : PAID_KEYS.includes(key) ? 'approved' : NEUTRAL_KEYS.includes(key) ? 'other' : 'declined');
+const DECLINED_KEYS = [...FINAL_STATUSES.map(s => s.key), 'insufficient', 'declined'].filter(k => finalGroup(k) === 'declined');
 const labelOf = (step, key) =>
   ((step === 'final' ? FINAL_STATUSES : FU_RESULTS).find(r => r.key === key) || {}).label
   || (step === 'final' && LEGACY_FINAL[key]) || key;
@@ -108,19 +149,19 @@ const addDays = (iso, n) => {
 // A follow-up's window runs from its own day up to the day before the next
 // one's; the last one runs through the monthly date itself. The final status
 // is due from the monthly date on, and never "missed" -- it is still owed.
-function stepStates(monthlyDate, done, today, saleStatus) {
+function stepStates(monthlyDate, done, today, saleStatus, followUps = FOLLOW_UPS) {
   const out = {};
   if (!ISO_DAY.test(String(monthlyDate || ''))) {
-    STEPS.forEach(s => { out[s] = { state: done[s] ? 'done' : 'na', due: null }; });
+    stepsOf(followUps).forEach(s => { out[s] = { state: done[s] ? 'done' : 'na', due: null }; });
     return out;
   }
   const cancelled = CANCELLED.includes(saleStatus);
   // A payment already approved (by hand or from an uploaded report) makes the
   // calls that were still to come pointless.
   let agreed = PAID_KEYS.includes(done.final?.result);
-  FOLLOW_UPS.forEach((f, i) => {
+  followUps.forEach((f, i) => {
     const due = addDays(monthlyDate, -f.days);
-    const next = FOLLOW_UPS[i + 1];
+    const next = followUps[i + 1];
     const windowEnd = next ? addDays(monthlyDate, -next.days - 1) : monthlyDate;
     let state;
     if (done[f.step]) state = 'done';
@@ -137,19 +178,24 @@ function stepStates(monthlyDate, done, today, saleStatus) {
   };
   return out;
 }
-const needsAction = (states) => STEPS.some(s => states[s].state === 'due');
+const needsAction = (states) => Object.values(states).some(s => s.state === 'due');
 
 const SALE_COLS = 'id, customer_name, customer_phone, client_name, status, sale_date, reference_no, policy_number, company_id, monthly_date:form_data->>Monthly_Date';
 
-// Every policy whose first monthly date is in [from, to], with its steps.
+// Every policy in [from, to], with its steps. `by` says which date the window
+// bounds: 'monthly' (the first monthly date -- the default list and the daily
+// reminder) or 'policy' (the sale date -- what the screen's date boxes filter).
 // clients: null = every client; [] = nothing (never an unfiltered query).
-async function listFirstMonthly({ clients = null, from, to, today, client = '', search = '' }) {
+async function listFirstMonthly({ clients = null, from, to, today, client = '', search = '', by = 'monthly', followUps = null }) {
   if (Array.isArray(clients) && clients.length === 0) return [];
+  const fus = followUps || await loadFollowUps();
+  const steps_ = stepsOf(fus);
+  const dateCol = by === 'policy' ? 'sale_date' : 'form_data->>Monthly_Date';
   const sales = [];
   for (let p = 0; p < 10; p++) {
     let q = excludePostDate(supabaseAdmin.from('sales').select(SALE_COLS))
       .in('status', LIST_STATUSES)
-      .gte('form_data->>Monthly_Date', from).lte('form_data->>Monthly_Date', to);
+      .gte(dateCol, from).lte(dateCol, to);
     if (Array.isArray(clients)) q = q.in('client_name', clients);
     if (client) q = q.eq('client_name', client);
     if (search) {
@@ -159,7 +205,7 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
       else if (safe) q = q.or(`customer_name.ilike.%${safe}%,reference_no.ilike.%${safe}%,policy_number.ilike.%${safe}%`);
     }
     const { data, error } = await q
-      .order('form_data->>Monthly_Date', { ascending: true }).order('id', { ascending: true })
+      .order(dateCol, { ascending: true }).order('id', { ascending: true })
       .range(p * 1000, p * 1000 + 999);
     if (error) throw new Error(error.message);
     sales.push(...(data || []));
@@ -179,9 +225,9 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
 
   return rows.map(r => {
     const done = stepsBy[r.id] || {};
-    const states = stepStates(r.monthly_date, done, today, r.status);
+    const states = stepStates(r.monthly_date, done, today, r.status, fus);
     const steps = {};
-    STEPS.forEach(s => {
+    steps_.forEach(s => {
       const d = done[s];
       steps[s] = {
         ...states[s],
@@ -194,7 +240,7 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
         source: d ? (d.source || 'agent') : null,
       };
     });
-    return { ...r, steps, needs_action: needsAction(states) };
+    return { ...r, steps, needs_action: needsAction(states), group: finalGroup(done.final?.result) };
   });
 }
 
@@ -214,6 +260,7 @@ async function logSteps(entries) {
 
 module.exports = {
   logSteps,
-  FOLLOW_UPS, STEPS, FU_RESULTS, FINAL_STATUSES, LIST_STATUSES, PAID_KEYS,
+  FOLLOW_UPS, STEPS, FU_RESULTS, FINAL_STATUSES, LIST_STATUSES, PAID_KEYS, DECLINED_KEYS,
+  DEFAULT_DAYS, MAX_FOLLOW_UPS, buildFollowUps, cleanDays, loadFollowUps, stepsOf, stepLabel, finalGroup,
   labelOf, validResult, finalKeyFromFile, addDays, stepStates, needsAction, listFirstMonthly,
 };

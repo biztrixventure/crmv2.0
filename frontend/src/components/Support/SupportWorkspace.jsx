@@ -30,6 +30,7 @@ import PolicyScreen from './PolicyScreen';
 import FirstMonthly from './FirstMonthly';
 import Delinquent from './Delinquent';
 import SupportColorStyle from './supportColors';
+import CancelPolicyDialog from './CancelPolicyDialog';
 import { SortTh, useClientSort } from './sxSort';
 import {
   money, day, dateTime, saleStatus, caseStatus, vehicle, errText, outcomeOf, toneClass, caseRowTone, monthlyDate,
@@ -99,6 +100,10 @@ export default function SupportWorkspace() {
   const [stats, setStats] = useState(null);
   const [range, setRange] = useState({ from: monthStartIso(), to: todayIso() });
   const reqId = useRef(0);
+  // First Monthly unmounts while a policy is open; its tab, dates and search
+  // wait here so the list comes back as it was left.
+  const fmKeep = useRef({});
+  const [cancelFor, setCancelFor] = useState(null);   // the active policy being cancelled
 
   const kind = VIEWS.find((v) => v.key === view)?.kind;
   const pageSorter = sort ? PAGE_SORT[kind]?.[sort.key] : null;
@@ -196,6 +201,8 @@ export default function SupportWorkspace() {
           saleId={shownSale}
           outcomes={me.outcomes}
           actions={me.actions}
+          noteKinds={me.note_kinds}
+          cancelReasons={me.cancel_reasons}
           mode="work"
           position={!openSale && openIdx >= 0 ? { index: (page - 1) * PAGE + openIdx, total } : null}
           onPrev={!openSale && openIdx > 0 ? () => openAt(openIdx - 1) : null}
@@ -205,9 +212,9 @@ export default function SupportWorkspace() {
           onChanged={load}
         />
       ) : kind === 'fm' ? (
-        <FirstMonthly me={me} canWork={me.can_work} onOpenSale={(id) => setOpenSale(id)} />
+        <FirstMonthly me={me} canWork={me.can_work} keep={fmKeep.current} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'del' ? (
-        <Delinquent onOpenSale={(id) => setOpenSale(id)} />
+        <Delinquent me={me} canWork={me.can_work} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'stats' ? (
         <StatsView stats={stats} range={range} setRange={setRange} loading={loading} error={error} onRefresh={load} outcomes={me.outcomes} />
       ) : (
@@ -235,7 +242,8 @@ export default function SupportWorkspace() {
             <Legend outcomes={me.outcomes} colors={me.colors} />
             <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 285px)' }}>
               {kind === 'policies'
-                ? <PolicyGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes} />
+                ? <PolicyGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes}
+                    onCancel={me.can_cancel ? (r) => setCancelFor({ saleId: r.id, customer: r.customer_name, policy: r.policy_number || r.reference_no, saleDate: r.sale_date }) : null} />
                 : <CaseGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes} />}
             </div>
           </div>
@@ -255,6 +263,10 @@ export default function SupportWorkspace() {
             <button type="button" className="sx-tool" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
           </div>
         </>
+      )}
+      {cancelFor && (
+        <CancelPolicyDialog target={cancelFor} reasons={me.cancel_reasons} onClose={() => setCancelFor(null)}
+          onDone={async () => { setCancelFor(null); await load(); }} />
       )}
     </div>
   );
@@ -283,7 +295,11 @@ const rowProps = (onOpen, i, extra = '') => ({
 });
 
 // Exported: Support Reports -> Client Policies draws the same grid.
-export function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes }) {
+// onCancel (the agent's desk only): an ACTIVE policy's status becomes a
+// dropdown, and picking Cancelled asks for the date and reason. The row then
+// leaves the Active tab for the Cancelled one, because the policy really is
+// cancelled (see POST /support/policies/:id/cancel).
+export function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, onCancel = null }) {
   const th = { sort, onSort };
   return (
     <table className="sx-grid">
@@ -324,7 +340,20 @@ export function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes
               <td className="num">{money(r.monthly_payment)}</td>
               <td className="nowrap">{monthlyDate(r.monthly_date)}</td>
               <td className="nowrap">{r.policy_number || r.reference_no}</td>
-              <td className="nowrap"><span className={`sx-pill ${st.tone === 'active' ? 'green' : st.tone === 'cancelled' ? 'red' : 'amber'}`}>{st.label}</span></td>
+              <td className="nowrap">
+                {onCancel && r.status === 'closed_won'
+                  ? (
+                    // The row itself opens the policy on click / Enter: the
+                    // dropdown must not let either reach it.
+                    <select className="sx-select sx-status-pick" value="active" aria-label={`Status of ${r.customer_name || 'this policy'}`}
+                      onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
+                      onChange={(e) => { if (e.target.value === 'cancelled') onCancel(r); }}>
+                      <option value="active">{st.label}</option>
+                      <option value="cancelled">Cancelled...</option>
+                    </select>
+                  )
+                  : <span className={`sx-pill ${st.tone === 'active' ? 'green' : st.tone === 'cancelled' ? 'red' : 'amber'}`}>{st.label}</span>}
+              </td>
               <td className="nowrap">
                 {cs
                   ? <><span className={`sx-pill ${cs.pill}`}>{cs.label}</span>{!r.case.mine && r.case.agent_name ? ` ${r.case.agent_name}` : ''}</>

@@ -2,31 +2,44 @@
 // FirstMonthly -- the "First Monthly call" sheet, kept by the CRM (mig 359).
 //
 // A new policy's first monthly payment is where most customers drop. Support
-// calls each one three times before it (1 week, 3 days, 1 day ahead) and then
-// records what happened to the payment. The policy date, monthly date, phone,
-// policy number and status come straight off the sale; the agent only fills in
-// the three calls and the final status.
+// calls each one a few times before it and then records what happened to the
+// payment. HOW MANY follow-ups there are is the support admin's setting
+// (Support Reports -> Follow-up Setup, mig 365); the columns here come from the
+// server's answer, never from a list in this file.
 //
-// "Due today" is the working view: every policy that needs a call or a status
-// TODAY. The server decides what is due (utils/firstMonthly.js stepStates) so
-// this list, the daily reminder and the report cannot disagree.
+// Tabs: Due today (a call or the status is owed TODAY -- the server decides,
+// utils/firstMonthly.js stepStates) and Approved / Declined / Other / All by
+// the 1st Monthly Status. A declined status also lists the customer on the
+// Delinquent tab.
 //
-// Once a customer has agreed, the later calls show N/A -- nobody calls a
-// customer who already said yes.
+// The date boxes filter the POLICY date. Left empty, the list is the working
+// window: first monthlies from a week ago to a week ahead.
+//
+// The filters live in `keep` (an object the parent holds), because this
+// component is unmounted while a policy is open: coming back to the list must
+// find the tab, dates and search as they were left.
 //
 // One component, two homes: the agent's desk (canWork) and Support Reports
 // (read-only, with Export).
 // ============================================================================
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { RefreshCw, Search, Download, PhoneCall } from 'lucide-react';
+import { RefreshCw, Search, Download, PhoneCall, MessageSquarePlus, FilePen } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
-import SxDialog from './SxDialog';
+import StepDialog from './StepDialog';
+import NoteDialog from './NoteDialog';
 import { SortTh, useClientSort } from './sxSort';
 import { day, dateTime, saleStatus, errText } from './supportFormat';
 import { fmTone } from './fmTone';
 
-const STEP_KEYS = ['fu1', 'fu2', 'fu3', 'final'];
+const VIEWS = [['due', 'Due today'], ['approved', 'Approved'], ['declined', 'Declined'], ['other', 'Other'], ['all', 'All']];
+const EMPTY = {
+  due: 'Nothing is due today. Open "All" to see every policy in the list.',
+  approved: 'No first monthly here is approved yet.',
+  declined: 'No first monthly here is declined.',
+  other: 'No first monthly here has another status (refund request, other).',
+  all: 'No policies in this date range.',
+};
 const LIVE_TYPES = ['support_first_monthly_due'];
 
 // What a cell says for a step that has NOT been logged.
@@ -42,22 +55,27 @@ const cellText = (s) => {
   return typeof w === 'function' ? w(s) : (w || '');
 };
 
-export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport }) {
-  const [view, setView] = useState('due');
-  const [range, setRange] = useState({ from: '', to: '' });      // '' = the server's default window
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
+export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport, keep }) {
+  const kept = keep || {};
+  const [view, setView] = useState(kept.view || 'due');
+  const [range, setRange] = useState(kept.range || { from: '', to: '' });   // '' = no policy-date filter
+  const [searchInput, setSearchInput] = useState(kept.search || '');
+  const [search, setSearch] = useState(kept.search || '');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [edit, setEdit] = useState(null);                        // { row, step }
-  const [form, setForm] = useState({ result: '', note: '' });
-  const [busy, setBusy] = useState(false);
-  const [dlgError, setDlgError] = useState('');
+  const [edit, setEdit] = useState(null);                        // the step being logged
+  const [noteFor, setNoteFor] = useState(null);                  // { saleId, customer, kind }
   const reqId = useRef(0);
 
+  // Written during render, not in an effect: an effect's write can be lost when
+  // the parent unmounts this list in the same commit that opens a policy.
+  if (keep) { keep.view = view; keep.range = range; keep.search = search; }
+
   const fmCfg = me.first_monthly || { follow_ups: [], results: [], statuses: [] };
-  const stepLabel = (k) => (k === 'final' ? '1st Monthly Status' : (fmCfg.follow_ups.find((f) => f.step === k)?.label || k));
+  const followUps = data?.follow_ups || fmCfg.follow_ups || [];
+  const stepKeys = [...followUps.map((f) => f.step), 'final'];
+  const stepLabel = (k) => (k === 'final' ? '1st Monthly Status' : (followUps.find((f) => f.step === k)?.label || k));
 
   const load = useCallback(async () => {
     const id = ++reqId.current;
@@ -75,68 +93,64 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
   }, [view, range.from, range.to, search]);
 
   useEffect(() => { load(); }, [load]);
-  useLiveRefresh(LIVE_TYPES, load, { enabled: !edit });
+  useLiveRefresh(LIVE_TYPES, load, { enabled: !edit && !noteFor });
 
+  // A row answers for the follow-ups the SERVER listed; a step it did not send
+  // (the setting changed between two loads) reads as an empty cell.
+  const stepOf = (r, k) => r.steps[k] || { state: 'na' };
   const rows = useClientSort(data?.policies || [], {
     policy_date: (r) => r.sale_date, monthly: (r) => r.monthly_date, phone: (r) => r.customer_phone,
     customer: (r) => r.customer_name, client: (r) => r.client_name, policy: (r) => r.policy_number || r.reference_no,
     status: (r) => saleStatus(r.status).label,
-    fu1: (r) => cellText(r.steps.fu1), fu2: (r) => cellText(r.steps.fu2), fu3: (r) => cellText(r.steps.fu3),
-    final: (r) => cellText(r.steps.final), late: (r) => r.delinquent?.days_delinquent ?? -1,
+    ...Object.fromEntries(stepKeys.map((k) => [k, (r) => cellText(stepOf(r, k))])),
+    late: (r) => r.delinquent?.days_delinquent ?? -1, notes: (r) => r.notes?.last?.note,
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
 
   const openStep = (row, step) => {
-    const s = row.steps[step];
-    setForm({ result: s.result || '', note: s.note || '' });
-    setDlgError('');
-    setEdit({ row, step });
-  };
-  const save = async () => {
-    setBusy(true); setDlgError('');
-    try {
-      await client.post(`support/first-monthly/${edit.row.id}/steps`, { step: edit.step, result: form.result, note: form.note });
-      setEdit(null);
-      await load();
-    } catch (e) {
-      setDlgError(errText(e, 'Could not save.'));
-    } finally { setBusy(false); }
+    const s = stepOf(row, step);
+    setEdit({
+      saleId: row.id, step, stepLabel: stepLabel(step), customer: row.customer_name, phone: row.customer_phone,
+      policy: row.policy_number || row.reference_no, monthlyDate: row.monthly_date, result: s.result, note: s.note,
+    });
   };
 
+  const fuKeys = followUps.map((f) => f.step);
   const exportRows = () => onExport(
-    `first-monthly_${data.range.date_from}_${data.range.date_to}.csv`,
+    `first-monthly_${view}_${data.window.date_from}_${data.window.date_to}.csv`,
     ['Policy date', '1st Monthly date', 'CLI', 'Customer', 'Client', 'Policy #', 'Status',
-      'Follow up 1', 'Follow up 1 by', 'Follow up 2', 'Follow up 2 by', 'Follow up 3', 'Follow up 3 by',
-      '1st Monthly date Status', 'Status by', 'Status from', 'Days delinquent', 'Notes'],
+      ...fuKeys.flatMap((k) => [stepLabel(k), `${stepLabel(k)} by`]),
+      '1st Monthly date Status', 'Status by', 'Status from', 'Days delinquent', 'Notes', 'Comments'],
     rows.sorted.map((r) => [
       day(r.sale_date), day(r.monthly_date), r.customer_phone, r.customer_name, r.client_name,
       r.policy_number || r.reference_no, saleStatus(r.status).label,
-      cellText(r.steps.fu1), r.steps.fu1.agent_name || '', cellText(r.steps.fu2), r.steps.fu2.agent_name || '',
-      cellText(r.steps.fu3), r.steps.fu3.agent_name || '', cellText(r.steps.final), r.steps.final.agent_name || '',
+      ...fuKeys.flatMap((k) => [cellText(stepOf(r, k)), stepOf(r, k).agent_name || '']),
+      cellText(r.steps.final), r.steps.final.agent_name || '',
       r.steps.final.state === 'done' ? (r.steps.final.source === 'file' ? 'Uploaded report' : 'Agent') : '',
       r.delinquent?.days_delinquent ?? '',
-      STEP_KEYS.map((k) => (r.steps[k].note ? `${stepLabel(k)}: ${r.steps[k].note}` : '')).filter(Boolean).join(' | '),
+      stepKeys.map((k) => (stepOf(r, k).note ? `${stepLabel(k)}: ${stepOf(r, k).note}` : '')).filter(Boolean).join(' | '),
+      r.notes?.last ? `${r.notes.last.kind_label}: ${r.notes.last.note}` : '',
     ]),
   );
 
-  const options = edit ? (edit.step === 'final' ? fmCfg.statuses : fmCfg.results) : [];
-  const needNote = form.result === 'other' && form.note.trim().length < 3;
+  const filtered = !!(range.from || range.to);
+  const colCount = 9 + stepKeys.length;
 
   return (
     <>
       <form className="sx-searchbar" onSubmit={(e) => { e.preventDefault(); setSearch(searchInput.trim()); }}>
-        <button type="button" className={`sx-btn ${view === 'due' ? 'sx-btn-go' : ''}`} aria-pressed={view === 'due'} onClick={() => setView('due')}>
-          <PhoneCall size={14} /> Due today{data ? ` (${data.due_count})` : ''}
-        </button>
-        <button type="button" className={`sx-btn ${view === 'all' ? 'sx-btn-go' : ''}`} aria-pressed={view === 'all'} onClick={() => setView('all')}>
-          All{data ? ` (${data.total})` : ''}
-        </button>
-        <label htmlFor="fm-from">1st monthly from:</label>
-        <input id="fm-from" type="date" className="sx-input" style={{ width: 150 }} value={range.from || data?.range.date_from || ''}
-          onChange={(e) => setRange({ from: e.target.value, to: range.to || data?.range.date_to || '' })} />
+        {VIEWS.map(([k, label]) => (
+          <button key={k} type="button" className={`sx-btn ${view === k ? 'sx-btn-go' : ''}`} aria-pressed={view === k} onClick={() => setView(k)}>
+            {k === 'due' && <PhoneCall size={14} />} {label}{data?.counts ? ` (${data.counts[k]})` : ''}
+          </button>
+        ))}
+        <label htmlFor="fm-from">Policy date from:</label>
+        <input id="fm-from" type="date" className="sx-input" style={{ width: 150 }} value={range.from} max={range.to || undefined}
+          onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} />
         <label htmlFor="fm-to">to:</label>
-        <input id="fm-to" type="date" className="sx-input" style={{ width: 150 }} value={range.to || data?.range.date_to || ''}
-          onChange={(e) => setRange({ from: range.from || data?.range.date_from || '', to: e.target.value })} />
+        <input id="fm-to" type="date" className="sx-input" style={{ width: 150 }} value={range.to} min={range.from || undefined}
+          onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} />
+        {filtered && <button type="button" className="sx-btn" onClick={() => setRange({ from: '', to: '' })}>Clear dates</button>}
         <label htmlFor="fm-search">Search:</label>
         <input id="fm-search" className="sx-input" style={{ width: 180 }} value={searchInput} onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Phone, name or policy #" />
@@ -150,9 +164,12 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
       <div className="sx-body" style={{ paddingTop: 8 }}>
         {error && <div className="sx-note bad">{error}</div>}
         <div className="sx-hint" style={{ marginBottom: 6 }}>
-          Call 1 week, 3 days and 1 day before the first monthly payment. If the customer agrees, the later calls show N/A.
-          After the payment date, set the 1st Monthly Status.{canWork ? ' Click a yellow box to log it.' : ''}
-          {' '}A status marked <b>(file)</b> came from the client&apos;s uploaded payment report.
+          {filtered
+            ? 'Showing policies sold in the dates you picked.'
+            : 'No policy dates picked: showing first monthlies from a week ago to a week ahead.'}
+          {' '}Follow-ups: {followUps.map((f) => f.when).join(', ') || 'none'}. If the customer agrees, the later calls show N/A.
+          {canWork ? ' Click a box to log or change it.' : ''}
+          {' '}A declined status also puts the customer on the Delinquent tab. <b>(file)</b> = from the uploaded payment report.
         </div>
         <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 300px)' }}>
           <table className="sx-grid">
@@ -165,18 +182,17 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                 <SortTh label="Client" k="client" {...th} />
                 <SortTh label="Policy #" k="policy" {...th} />
                 <SortTh label="Status" k="status" {...th} />
-                <SortTh label="Follow up 1" k="fu1" {...th} title="1 week before the first monthly" />
-                <SortTh label="Follow up 2" k="fu2" {...th} title="3 days before the first monthly" />
-                <SortTh label="Follow up 3" k="fu3" {...th} title="1 day before the first monthly" />
+                {followUps.map((f) => (
+                  <SortTh key={f.step} label={f.label} k={f.step} {...th} title={`${f.when} the first monthly`} />
+                ))}
                 <SortTh label="1st Monthly Status" k="final" {...th} />
                 <SortTh label="Days late" k="late" {...th} title="Days delinquent, from the client's latest Delinquent report" />
+                <SortTh label="Comments" k="notes" {...th} />
               </tr>
             </thead>
             <tbody>
               {!loading && rows.sorted.length === 0 && (
-                <tr><td colSpan={12}><div className="sx-empty">
-                  {view === 'due' ? 'Nothing is due today. Open "All" to see every policy in the date range.' : 'No policies have their first monthly in this date range.'}
-                </div></td></tr>
+                <tr><td colSpan={colCount}><div className="sx-empty">{EMPTY[view]}</div></td></tr>
               )}
               {rows.sorted.map((r) => {
                 const st = saleStatus(r.status);
@@ -193,8 +209,8 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                     <td className="nowrap">{r.client_name}</td>
                     <td className="nowrap">{r.policy_number || r.reference_no}</td>
                     <td className="nowrap">{st.tone === 'cancelled' ? 'Cancelled' : 'Open'}</td>
-                    {STEP_KEYS.map((k) => {
-                      const s = r.steps[k];
+                    {stepKeys.map((k) => {
+                      const s = stepOf(r, k);
                       const fromFile = s.state === 'done' && s.source === 'file';
                       const tip = s.state === 'done'
                         ? [fromFile ? 'From the uploaded report' : s.agent_name, dateTime(s.done_at), s.note].filter(Boolean).join(' - ')
@@ -214,6 +230,22 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                     <td className={`num ${r.delinquent ? 'fm-declined' : ''}`} title={r.delinquent ? [r.delinquent.decline_message, r.delinquent.due_amount ? `due ${r.delinquent.due_amount}` : ''].filter(Boolean).join(' - ') : ''}>
                       {r.delinquent ? <b>{r.delinquent.days_delinquent ?? ''}</b> : ''}
                     </td>
+                    <td className="fm-notes" title={r.notes?.last ? [r.notes.last.kind_label, r.notes.last.agent_name, dateTime(r.notes.last.created_at), r.notes.last.note].filter(Boolean).join(' - ') : ''}>
+                      {r.notes?.last && (
+                        <span className="fm-notes-text">
+                          {r.notes.last.kind === 'policy_update' && <b>Update: </b>}{r.notes.last.note}
+                          {r.notes.count > 1 && <span className="fm-file"> (+{r.notes.count - 1})</span>}
+                        </span>
+                      )}
+                      {canWork && (
+                        <span className="fm-notes-btns">
+                          <button type="button" className="sx-tool" title="Add a comment (no call is logged)"
+                            onClick={() => setNoteFor({ saleId: r.id, customer: r.customer_name, kind: 'comment' })}><MessageSquarePlus size={14} /> Comment</button>
+                          <button type="button" className="sx-tool" title="The customer called to update the policy"
+                            onClick={() => setNoteFor({ saleId: r.id, customer: r.customer_name, kind: 'policy_update' })}><FilePen size={14} /> Policy update</button>
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -226,35 +258,12 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
       </div>
 
       {edit && (
-        <SxDialog title={`${stepLabel(edit.step)} - ${edit.row.customer_name || 'Customer'}`} onClose={() => setEdit(null)} busy={busy}
-          footer={<>
-            <button type="button" className="sx-btn" onClick={() => setEdit(null)} disabled={busy}>Cancel</button>
-            <button type="button" className="sx-btn sx-btn-go" disabled={busy || !form.result || needNote} onClick={save}>
-              {busy ? 'Saving...' : 'Save'}
-            </button>
-          </>}>
-          {dlgError && <div className="sx-note bad" role="alert">{dlgError}</div>}
-          <div className="sx-fld">
-            <label>Customer:</label>
-            <div>{edit.row.customer_phone} - policy {edit.row.policy_number || edit.row.reference_no} - first monthly {day(edit.row.monthly_date)}</div>
-          </div>
-          <div className="sx-fld">
-            <label htmlFor="fm-result">{edit.step === 'final' ? 'Payment status:' : 'Call result:'}</label>
-            <select id="fm-result" className="sx-select" value={form.result} onChange={(e) => setForm((v) => ({ ...v, result: e.target.value }))}>
-              <option value="">-- pick one --</option>
-              {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
-            </select>
-          </div>
-          <div className="sx-fld">
-            <label htmlFor="fm-note">Notes{form.result === 'other' ? '' : ' (optional)'}:</label>
-            <textarea id="fm-note" className="sx-textarea" value={form.note} maxLength={2000}
-              onChange={(e) => setForm((v) => ({ ...v, note: e.target.value }))}
-              placeholder="What the customer said." />
-          </div>
-          {edit.step !== 'final' && (
-            <div className="sx-hint">Pick &quot;Agreed - will pay&quot; and the later follow-ups are marked N/A for this customer.</div>
-          )}
-        </SxDialog>
+        <StepDialog target={edit} fmCfg={fmCfg} onClose={() => setEdit(null)}
+          onSaved={async () => { setEdit(null); await load(); }} />
+      )}
+      {noteFor && (
+        <NoteDialog target={noteFor} kinds={me.note_kinds} onClose={() => setNoteFor(null)}
+          onSaved={async () => { setNoteFor(null); await load(); }} />
       )}
     </>
   );

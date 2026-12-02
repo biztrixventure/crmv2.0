@@ -2212,8 +2212,20 @@ router.post('/:id/compliance', [
     return res.status(403).json({ error: 'Only compliance managers can use this endpoint' });
   }
 
-  const { id } = req.params;
-  const { reason, status, cancellation_date, ...otherFields } = req.body;
+  const out = await complianceUpdateSale({ id: req.params.id, body: req.body, userId });
+  return res.status(out.code).json(out.json);
+}));
+
+// The compliance update itself, apart from WHO may ask for it. The route above
+// is compliance's door; the support desk's "cancel this policy" (routes/
+// support.js) is a second, narrower door onto the SAME write, so a policy
+// cancelled by a support agent is stamped, audited and notified exactly like
+// one cancelled by compliance. Returns { code, json }; never throws for a
+// refused request. `historyRole` is the role written to edit_history.
+async function complianceUpdateSale({ id, body: reqBody = {}, userId, historyRole = 'compliance_manager', editorLabel = 'Compliance' }) {
+  const res = { status: (code) => ({ json: (json) => ({ code, json }) }), json: (json) => ({ code: 200, json }) };
+  const req = { body: reqBody };
+  const { reason, status, cancellation_date } = reqBody;
 
   const { data: existing, error: fetchErr } = await supabaseAdmin
     .from('sales').select('*').eq('id', id).single();
@@ -2298,7 +2310,7 @@ router.post('/:id/compliance', [
   const currentHistory = Array.isArray(existing.edit_history) ? existing.edit_history : [];
   updates.edit_history = [...currentHistory, {
     editor_id: userId,
-    role:      'compliance_manager',
+    role:      historyRole,
     reason,
     previous_status:   existing.status,
     new_status:        status || existing.status,
@@ -2327,11 +2339,12 @@ router.post('/:id/compliance', [
 
   // Notify managers
   const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(userId);
-  const editorName = authUser?.user?.user_metadata?.first_name || authUser?.user?.email || 'Compliance';
+  const editorName = authUser?.user?.user_metadata?.first_name || authUser?.user?.email || editorLabel;
   notifications.onComplianceUpdate({ sale: updated, editorName, reason }).catch(() => {});
 
-  res.json({ sale: updated });
-}));
+  return res.json({ sale: updated });
+}
+router.complianceUpdateSale = complianceUpdateSale;
 
 // ============================================================================
 // DELETE /sales/:id
