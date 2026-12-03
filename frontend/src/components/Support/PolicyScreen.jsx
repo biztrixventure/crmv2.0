@@ -22,12 +22,13 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ArrowLeft, ChevronLeft, ChevronRight, PhoneCall, CheckCircle2, XCircle, RotateCcw,
-  RefreshCw, IdCard, Car, UserPlus, MessageSquarePlus, FilePen, Ban,
+  RefreshCw, IdCard, Car, UserPlus, MessageSquarePlus, FilePen, Ban, CalendarClock,
 } from 'lucide-react';
 import client from '../../api/client';
 import SxDialog from './SxDialog';
 import NoteDialog from './NoteDialog';
 import CancelPolicyDialog from './CancelPolicyDialog';
+import MonthlyDateDialog from './MonthlyDateDialog';
 import { SortTh, useClientSort } from './sxSort';
 import {
   money, day, dateTime, num, saleStatus, caseStatus, pretty, vehicle, localInputToIso, errText,
@@ -48,6 +49,7 @@ export default function PolicyScreen({
 }) {
   const [noteFor, setNoteFor] = useState(null);     // comment / policy update, no call logged
   const [cancelling, setCancelling] = useState(false);
+  const [movingDate, setMovingDate] = useState(false);   // the 1st monthly date is being changed
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -250,6 +252,8 @@ export default function PolicyScreen({
               onClick={() => setNoteFor({ saleId: p.id, customer: p.customer_name, kind: 'policy_update' })}><FilePen size={15} /> Policy Update</button>
             <button type="button" className="sx-tool" disabled={!data.work?.can_note} title="Add a comment without logging a call"
               onClick={() => setNoteFor({ saleId: p.id, customer: p.customer_name, kind: 'comment' })}><MessageSquarePlus size={15} /> Comment</button>
+            <button type="button" className="sx-tool" disabled={!data.work?.can_monthly_date} title="Change the date of the first monthly payment on this policy"
+              onClick={() => setMovingDate(true)}><CalendarClock size={15} /> 1st Monthly Date</button>
             <span className="sx-tool-sep" />
             <button type="button" className="sx-tool" onClick={() => open('saved')} disabled={!mine || c?.status !== 'open'}><CheckCircle2 size={15} /> Customer Saved</button>
             <button type="button" className="sx-tool" onClick={() => open('lost')} disabled={!mine}><XCircle size={15} /> Not Saved</button>
@@ -459,6 +463,15 @@ export default function PolicyScreen({
         <NoteDialog target={noteFor} kinds={noteKinds} onClose={() => setNoteFor(null)}
           onSaved={async (k) => {
             setNoteFor(null); setFlash(k === 'policy_update' ? 'Policy update logged.' : 'Comment added.');
+            await load(); setTab('history'); onChanged?.();
+          }} />
+      )}
+      {movingDate && (
+        <MonthlyDateDialog
+          target={{ saleId: p.id, customer: p.customer_name, policy: p.policy_number || p.reference_no, saleDate: p.sale_date, monthlyDate: f.Monthly_Date }}
+          onClose={() => setMovingDate(false)}
+          onSaved={async () => {
+            setMovingDate(false); setFlash('1st monthly date changed.');
             await load(); setTab('history'); onChanged?.();
           }} />
       )}

@@ -6,8 +6,9 @@
 //     keeps { key, dir } and sends it with the request;
 //   - the small in-memory tables (calls on a policy, report rows) sort in the
 //     browser with useClientSort below.
-import { useMemo, useState } from 'react';
-import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { ChevronUp, ChevronDown, ChevronsUpDown, Filter } from 'lucide-react';
+import SxPopover from './sxPopover';
 
 // First click = ascending, second = descending, third = back to the list's own order.
 export const nextSort = (sort, key) => {
@@ -25,6 +26,53 @@ export function SortTh({ label, k, sort, onSort, num = false, title }) {
         title={title || `Sort by ${label}`}>
         <span>{label}</span><Icon size={13} aria-hidden="true" />
       </button>
+    </th>
+  );
+}
+
+// A header that FILTERS: clicking the column name opens a list of the values
+// in that column, and picking one keeps only those rows ('' = all of them).
+// Sorting stays reachable from the same list, since the click no longer sorts.
+// options = [{ key, label, count }].
+export function PickTh({ label, k, sort, onSort, options, value, onPick, allLabel = 'All' }) {
+  const btn = useRef(null);
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const on = sort?.key === k;
+  const picked = options.find((o) => o.key === value);
+  const total = options.reduce((n, o) => n + o.count, 0);
+  const choose = (key) => { onPick(key); close(); };
+  const sortBy = (dir) => { onSort(on && sort.dir === dir ? null : { key: k, dir }); close(); };
+  return (
+    <th aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button ref={btn} type="button" className={`sx-sort ${value || on ? 'on' : ''}`} onClick={() => setOpen((o) => !o)}
+        aria-haspopup="dialog" aria-expanded={open} title={`Filter by ${label}`}>
+        <span>{label}{value ? `: ${picked?.label || value}` : ''}</span>
+        <Filter size={12} aria-hidden="true" /><ChevronDown size={13} aria-hidden="true" />
+      </button>
+      <SxPopover anchor={btn} open={open} onClose={close} width={250} label={`${label} filter`}>
+        <button type="button" className={`sx-pop-item ${!value ? 'on' : ''}`} onClick={() => choose('')}>
+          <span>{allLabel}</span><span className="sx-pop-count">{total}</span>
+        </button>
+        {options.map((o) => (
+          <button key={o.key} type="button" className={`sx-pop-item ${value === o.key ? 'on' : ''}`} onClick={() => choose(o.key)}>
+            <span>{o.label}</span><span className="sx-pop-count">{o.count}</span>
+          </button>
+        ))}
+        {/* The picked status is no longer in the list (the tab or the dates changed). */}
+        {value && !picked && (
+          <button type="button" className="sx-pop-item on" onClick={() => choose('')}>
+            <span>{value} (none here) - show all</span><span className="sx-pop-count">0</span>
+          </button>
+        )}
+        <div className="sx-pop-sep" />
+        <button type="button" className={`sx-pop-item ${on && sort.dir === 'asc' ? 'on' : ''}`} onClick={() => sortBy('asc')}>
+          <span><ChevronUp size={13} aria-hidden="true" /> Sort A to Z</span>
+        </button>
+        <button type="button" className={`sx-pop-item ${on && sort.dir === 'desc' ? 'on' : ''}`} onClick={() => sortBy('desc')}>
+          <span><ChevronDown size={13} aria-hidden="true" /> Sort Z to A</span>
+        </button>
+      </SxPopover>
     </th>
   );
 }

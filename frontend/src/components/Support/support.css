@@ -161,6 +161,38 @@
 .sx-sort.on { font-weight: 600; background: linear-gradient(#fdf6d8, #f3e3a0); }
 .sx-sort.on svg { opacity: 1; }
 
+/* ── drop-down panels: the date filter and a column's filter list ───────── */
+.sx-pop { position: fixed; z-index: 60; overflow: auto; padding: 3px; background: var(--sx-panel); border: 1px solid #5a5a5a; box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.25); }
+.sx-pop-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 24px; padding: 3px 8px; border: 1px solid transparent; background: transparent; text-align: left; cursor: pointer; }
+.sx-pop-item > span:first-child { display: inline-flex; align-items: center; gap: 5px; }
+.sx-pop-item:hover { border-color: #7da2ce; background: linear-gradient(#f3f9ff, #cfe3fb); }
+.sx-pop-item:focus-visible { outline: 2px solid #1c5fa8; outline-offset: -2px; }
+.sx-pop-item.on { font-weight: 600; background: var(--sx-sel); }
+.sx-pop-count { color: var(--sx-ink-soft); font-variant-numeric: tabular-nums; font-weight: 400; }
+.sx-pop-sep { height: 1px; margin: 3px 0; background: var(--sx-line-soft); }
+.sx-range-btn.on { border-color: #3c7fb1; background: linear-gradient(#f0f8ff, #c6e0f7); }
+.sx-range { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px; }
+.sx-range-presets { border-right: 1px solid var(--sx-line-soft); padding-right: 3px; }
+.sx-range-custom { cursor: default; }
+.sx-range-custom:hover { border-color: transparent; background: transparent; }
+.sx-range-custom.on:hover { background: var(--sx-sel); }
+.sx-range-help { padding: 4px 8px; }
+.sx-cal { padding: 2px 3px 4px; }
+.sx-cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 3px; }
+.sx-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; }
+.sx-cal-wd { text-align: center; font-size: 11px; color: var(--sx-ink-soft); padding: 2px 0; }
+.sx-cal-day { height: 26px; border: 1px solid transparent; background: transparent; cursor: pointer; font-variant-numeric: tabular-nums; }
+.sx-cal-day:hover:not(:disabled) { border-color: #7da2ce; background: #eef6ff; }
+.sx-cal-day:focus-visible { outline: 2px solid #1c5fa8; outline-offset: -2px; }
+.sx-cal-day:disabled { color: #b5b5b5; cursor: default; }
+.sx-cal-day.today { border-color: #8a8a8a; font-weight: 600; }
+.sx-cal-day.mid { background: #dcecff; }
+.sx-cal-day.end { background: #1f4f91; color: #fff; font-weight: 600; }
+@media (max-width: 480px) {
+  .sx-range { grid-template-columns: minmax(0, 1fr); }
+  .sx-range-presets { border-right: none; border-bottom: 1px solid var(--sx-line-soft); }
+}
+
 /* ── row colour by how the last call ended ──────────────────────────────── */
 /* Row, pill and dropdown COLOURS are not in this file: a superadmin sets them,
    so they are generated from GET /support/me by supportColors.jsx. */

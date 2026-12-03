@@ -2346,6 +2346,39 @@ async function complianceUpdateSale({ id, body: reqBody = {}, userId, historyRol
 }
 router.complianceUpdateSale = complianceUpdateSale;
 
+// The first monthly payment date of a sale, changed on its own. The date lives
+// in ONE place -- sales.form_data.Monthly_Date, the field the sale form edits --
+// so writing it here is the same change compliance makes by editing the sale:
+// every screen that reads the sale shows the new date, the field audit log
+// records it, and the mig 360 trigger carries it to the transfer when the
+// transfer holds that field. Only this key is written; the rest of form_data is
+// left exactly as it was. Returns { code, json }, like complianceUpdateSale.
+async function setSaleMonthlyDate({ id, monthlyDate, userId, historyRole = 'compliance_manager', note = '' }) {
+  const out = (code, json) => ({ code, json });
+  const { data: existing, error: fetchErr } = await supabaseAdmin
+    .from('sales').select('id, form_data, edit_history').eq('id', id).single();
+  if (fetchErr || !existing) return out(404, { error: 'Sale not found' });
+
+  const fd = (existing.form_data && typeof existing.form_data === 'object' && !Array.isArray(existing.form_data)) ? existing.form_data : {};
+  const previous = fd.Monthly_Date === undefined || fd.Monthly_Date === '' ? null : fd.Monthly_Date;
+  const nowIso = new Date().toISOString();
+  const updates = await stampActor('sales', { updated_at: nowIso }, userId);
+  updates.form_data = { ...fd, Monthly_Date: monthlyDate };
+  const hist = Array.isArray(existing.edit_history) ? existing.edit_history : [];
+  updates.edit_history = [...hist, {
+    edited_at: nowIso, at: nowIso, by: userId, editor_id: userId, role: historyRole,
+    action: 'monthly_date',
+    changes: { Monthly_Date: { from: previous, to: monthlyDate } },
+    note: String(note || '').trim().slice(0, 500) || null,
+  }];
+
+  const { data: updated, error: updateErr } = await supabaseAdmin
+    .from('sales').update(updates).eq('id', id).select('id, form_data').single();
+  if (updateErr) return out(500, { error: updateErr.message });
+  return out(200, { sale: updated, previous });
+}
+router.setSaleMonthlyDate = setSaleMonthlyDate;
+
 // ============================================================================
 // DELETE /sales/:id
 // ============================================================================

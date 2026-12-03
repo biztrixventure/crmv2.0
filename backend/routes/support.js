@@ -537,6 +537,7 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
       // work, so they do not need the customer to be this agent's.
       can_note: access.canWork,
       can_cancel: access.canWork && sale.status === 'closed_won',
+      can_monthly_date: access.canWork && !CANCELLED.includes(sale.status),
       reason: !access.canWork ? 'view_only' : live && live.agent_id !== req.user.id ? 'other_agent' : null,
       held_by: live && live.agent_id !== req.user.id ? (names[live.agent_id] || 'another agent') : null,
     },
@@ -668,6 +669,58 @@ router.post('/policies/:saleId/cancel', gate(async (req, res, access) => {
   logger.info('SUPPORT', `policy ${sale.id} cancelled (${date}, ${reasonKey}) by ${req.user.id}`);
   const u = out.json.sale;
   res.json({ policy: { id: u.id, status: u.status, cancellation_date: u.cancellation_date, cancellation_reason_key: u.cancellation_reason_key } });
+}));
+
+// ── POST /support/policies/:saleId/monthly-date -- move the first monthly ───
+// { monthly_date: YYYY-MM-DD, note }. The second place the desk changes a sale,
+// and like the cancel it does not write the sale itself: it calls
+// setSaleMonthlyDate in routes/sales.js, which writes the one field the sale
+// form edits (form_data.Monthly_Date). So the new date is what compliance, the
+// closer and every report read from then on. Three things follow it here:
+//   - the snapshot each logged first-monthly step carries (monthly_date);
+//   - a "policy update" line in the policy History saying what it was before;
+//   - nothing else: what is due is recomputed from the sale's date on every
+//     read (utils/firstMonthly.js stepStates), so the follow-up windows move
+//     by themselves, and what was already logged stays logged.
+const realDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
+  && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+router.post('/policies/:saleId/monthly-date', gate(async (req, res, access) => {
+  if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can change the first monthly date' });
+  if (!safeUuid(req.params.saleId)) return res.status(404).json({ error: 'Policy not found' });
+  const date = String(req.body?.monthly_date || '').trim();
+  const note = String(req.body?.note || '').trim().slice(0, 2000);
+  if (!realDay(date)) return res.status(400).json({ error: 'Pick the new first monthly date' });
+
+  const { data: sale } = await supabaseAdmin.from('sales')
+    .select('id, client_name, customer_name, reference_no, policy_number, status, sale_date, monthly_date:form_data->>Monthly_Date')
+    .eq('id', req.params.saleId).maybeSingle();
+  if (!mayTouchSale(sale, access)) return res.status(404).json({ error: 'Policy not found' });
+  if (CANCELLED.includes(sale.status)) return res.status(409).json({ error: 'This policy is cancelled, so its first monthly date cannot be changed', code: 'CANCELLED' });
+  const saleDay = sale.sale_date ? String(sale.sale_date).slice(0, 10) : '';
+  if (saleDay && date < saleDay) return res.status(400).json({ error: 'The first monthly date cannot be before the policy date' });
+  if (saleDay && date > fm.addDays(saleDay, 366)) return res.status(400).json({ error: 'The first monthly date cannot be more than a year after the policy date' });
+  if (date === sale.monthly_date) return res.status(400).json({ error: 'That is already the first monthly date' });
+
+  const out = await require('./sales').setSaleMonthlyDate({
+    id: sale.id, monthlyDate: date, userId: req.user.id, historyRole: access.role,
+    note: note ? `Support: ${note}` : 'Changed by the support desk',
+  });
+  if (out.code !== 200) return res.status(out.code).json(out.json);
+
+  // The steps already logged carry a copy of the date; keep the copy true.
+  const { error: stepErr } = await supabaseAdmin.from('first_monthly_steps').update({ monthly_date: date }).eq('sale_id', sale.id);
+  if (stepErr) logger.warn('SUPPORT', `monthly-date: step copies not updated for ${sale.id}: ${stepErr.message}`);
+  // What it was before, in the policy History. A failure here must not undo the change.
+  const was = sale.monthly_date || 'not set';
+  const { error: noteErr } = await supabaseAdmin.from('support_notes').insert({
+    sale_id: sale.id, kind: 'policy_update', agent_id: req.user.id,
+    note: `1st monthly date changed from ${was} to ${date}.${note ? ` ${note}` : ''}`,
+    client_name: sale.client_name, customer_name: sale.customer_name,
+    reference_no: sale.policy_number || sale.reference_no,
+  });
+  if (noteErr) logger.warn('SUPPORT', `monthly-date: history line not written for ${sale.id}: ${noteErr.message}`);
+  logger.info('SUPPORT', `policy ${sale.id} first monthly date ${was} -> ${date} by ${req.user.id}`);
+  res.json({ policy: { id: sale.id, monthly_date: date, previous: sale.monthly_date || null } });
 }));
 
 // ── POST /support/cases/:id/status -- saved | lost | open ───────────────────

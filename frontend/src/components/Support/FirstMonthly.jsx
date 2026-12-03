@@ -12,8 +12,17 @@
 // the 1st Monthly Status. A declined status also lists the customer on the
 // Delinquent tab.
 //
-// The date boxes filter the POLICY date. Left empty, the list is the working
-// window: first monthlies from a week ago to a week ahead.
+// The date filter (one calendar, SxDateRange) bounds the POLICY date. With no
+// dates picked, the list is the working window: first monthlies from a week
+// ago to a week ahead.
+//
+// Clicking the "1st Monthly Status" header lists the statuses on the rows of
+// the open tab; picking one keeps only those policies. It filters what is
+// already loaded -- the server has sent the whole tab -- so the counts on the
+// tab buttons do not move.
+//
+// An agent can also move a policy's 1st monthly date from here: that changes
+// the sale itself (see MonthlyDateDialog).
 //
 // The filters live in `keep` (an object the parent holds), because this
 // component is unmounted while a policy is open: coming back to the list must
@@ -22,13 +31,15 @@
 // One component, two homes: the agent's desk (canWork) and Support Reports
 // (read-only, with Export).
 // ============================================================================
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw, Search, Download, PhoneCall, MessageSquarePlus, FilePen } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import StepDialog from './StepDialog';
 import NoteDialog from './NoteDialog';
-import { SortTh, useClientSort } from './sxSort';
+import MonthlyDateDialog from './MonthlyDateDialog';
+import SxDateRange from './SxDateRange';
+import { SortTh, PickTh, useClientSort } from './sxSort';
 import { day, dateTime, saleStatus, errText } from './supportFormat';
 import { fmTone } from './fmTone';
 
@@ -49,6 +60,9 @@ const WAITING = {
   due: 'Due now',
   missed: 'Missed',
 };
+// A policy whose status nobody has set yet still needs a line in the filter.
+const NO_STATUS = '__none';
+const statusKey = (r) => (r.steps.final?.state === 'done' ? (r.steps.final.result || NO_STATUS) : NO_STATUS);
 const cellText = (s) => {
   if (s.state === 'done') return s.result_label || 'Done';
   const w = WAITING[s.state];
@@ -66,11 +80,13 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
   const [error, setError] = useState('');
   const [edit, setEdit] = useState(null);                        // the step being logged
   const [noteFor, setNoteFor] = useState(null);                  // { saleId, customer, kind }
+  const [dateFor, setDateFor] = useState(null);                  // the policy whose 1st monthly date is being moved
+  const [statusPick, setStatusPick] = useState(kept.status || '');   // '' = every status
   const reqId = useRef(0);
 
   // Written during render, not in an effect: an effect's write can be lost when
   // the parent unmounts this list in the same commit that opens a policy.
-  if (keep) { keep.view = view; keep.range = range; keep.search = search; }
+  if (keep) { keep.view = view; keep.range = range; keep.search = search; keep.status = statusPick; }
 
   const fmCfg = me.first_monthly || { follow_ups: [], results: [], statuses: [] };
   const followUps = data?.follow_ups || fmCfg.follow_ups || [];
@@ -93,12 +109,31 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
   }, [view, range.from, range.to, search]);
 
   useEffect(() => { load(); }, [load]);
-  useLiveRefresh(LIVE_TYPES, load, { enabled: !edit && !noteFor });
+  useLiveRefresh(LIVE_TYPES, load, { enabled: !edit && !noteFor && !dateFor });
 
   // A row answers for the follow-ups the SERVER listed; a step it did not send
   // (the setting changed between two loads) reads as an empty cell.
   const stepOf = (r, k) => r.steps[k] || { state: 'na' };
-  const rows = useClientSort(data?.policies || [], {
+
+  // The statuses on the rows of this tab, most common first, and the rows left
+  // once one is picked. Both from the same loaded list, so they always agree.
+  const loaded = data?.policies;
+  const statusOptions = useMemo(() => {
+    const by = new Map();
+    (loaded || []).forEach((r) => {
+      const key = statusKey(r);
+      const cur = by.get(key) || { key, label: key === NO_STATUS ? 'No status yet' : (r.steps.final.result_label || key), count: 0 };
+      cur.count++; by.set(key, cur);
+    });
+    return [...by.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [loaded]);
+  const visible = useMemo(
+    () => (statusPick ? (loaded || []).filter((r) => statusKey(r) === statusPick) : (loaded || [])),
+    [loaded, statusPick],
+  );
+  const pickedLabel = statusPick ? (statusOptions.find((o) => o.key === statusPick)?.label || 'that status') : '';
+
+  const rows = useClientSort(visible, {
     policy_date: (r) => r.sale_date, monthly: (r) => r.monthly_date, phone: (r) => r.customer_phone,
     customer: (r) => r.customer_name, client: (r) => r.client_name, policy: (r) => r.policy_number || r.reference_no,
     status: (r) => saleStatus(r.status).label,
@@ -140,17 +175,13 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
     <>
       <form className="sx-searchbar" onSubmit={(e) => { e.preventDefault(); setSearch(searchInput.trim()); }}>
         {VIEWS.map(([k, label]) => (
-          <button key={k} type="button" className={`sx-btn ${view === k ? 'sx-btn-go' : ''}`} aria-pressed={view === k} onClick={() => setView(k)}>
+          // A status picked on one tab is usually not on the next one, so a new tab starts on all of them.
+          <button key={k} type="button" className={`sx-btn ${view === k ? 'sx-btn-go' : ''}`} aria-pressed={view === k}
+            onClick={() => { if (k !== view) setStatusPick(''); setView(k); }}>
             {k === 'due' && <PhoneCall size={14} />} {label}{data?.counts ? ` (${data.counts[k]})` : ''}
           </button>
         ))}
-        <label htmlFor="fm-from">Policy date from:</label>
-        <input id="fm-from" type="date" className="sx-input" style={{ width: 150 }} value={range.from} max={range.to || undefined}
-          onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} />
-        <label htmlFor="fm-to">to:</label>
-        <input id="fm-to" type="date" className="sx-input" style={{ width: 150 }} value={range.to} min={range.from || undefined}
-          onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} />
-        {filtered && <button type="button" className="sx-btn" onClick={() => setRange({ from: '', to: '' })}>Clear dates</button>}
+        <SxDateRange value={range} onChange={setRange} label="Policy date" emptyLabel="All dates" />
         <label htmlFor="fm-search">Search:</label>
         <input id="fm-search" className="sx-input" style={{ width: 180 }} value={searchInput} onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Phone, name or policy #" />
@@ -170,7 +201,14 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
           {' '}Follow-ups: {followUps.map((f) => f.when).join(', ') || 'none'}. If the customer agrees, the later calls show N/A.
           {canWork ? ' Click a box to log or change it.' : ''}
           {' '}A declined status also puts the customer on the Delinquent tab. <b>(file)</b> = from the uploaded payment report.
+          {' '}Click <b>1st Monthly Status</b> at the top of its column to show one status only.
         </div>
+        {statusPick && (
+          <div className="sx-note" style={{ marginBottom: 6 }}>
+            Showing only <b>{pickedLabel}</b>: {visible.length.toLocaleString()} of {(loaded || []).length.toLocaleString()} on this tab.{' '}
+            <button type="button" className="sx-link" onClick={() => setStatusPick('')}>Show all statuses</button>
+          </div>
+        )}
         <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 300px)' }}>
           <table className="sx-grid">
             <thead>
@@ -185,21 +223,32 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                 {followUps.map((f) => (
                   <SortTh key={f.step} label={f.label} k={f.step} {...th} title={`${f.when} the first monthly`} />
                 ))}
-                <SortTh label="1st Monthly Status" k="final" {...th} />
+                <PickTh label="1st Monthly Status" k="final" {...th} options={statusOptions} value={statusPick}
+                  onPick={setStatusPick} allLabel="All statuses" />
                 <SortTh label="Days late" k="late" {...th} title="Days delinquent, from the client's latest Delinquent report" />
                 <SortTh label="Comments" k="notes" {...th} />
               </tr>
             </thead>
             <tbody>
               {!loading && rows.sorted.length === 0 && (
-                <tr><td colSpan={colCount}><div className="sx-empty">{EMPTY[view]}</div></td></tr>
+                <tr><td colSpan={colCount}><div className="sx-empty">{statusPick && (loaded || []).length ? `No policy on this tab has the status "${pickedLabel}".` : EMPTY[view]}</div></td></tr>
               )}
               {rows.sorted.map((r) => {
                 const st = saleStatus(r.status);
                 return (
                   <tr key={r.id}>
                     <td className="nowrap">{day(r.sale_date)}</td>
-                    <td className="nowrap"><b>{day(r.monthly_date)}</b></td>
+                    <td className="nowrap">
+                      {canWork && st.tone !== 'cancelled'
+                        ? (
+                          <button type="button" className="fm-btn" title="Change the 1st monthly date of this policy"
+                            onClick={() => setDateFor({
+                              saleId: r.id, customer: r.customer_name, policy: r.policy_number || r.reference_no,
+                              saleDate: r.sale_date, monthlyDate: r.monthly_date,
+                            })}><b>{day(r.monthly_date)}</b></button>
+                        )
+                        : <b>{day(r.monthly_date)}</b>}
+                    </td>
                     <td className="nowrap">{r.customer_phone}</td>
                     <td className="nowrap">
                       {onOpenSale
@@ -264,6 +313,10 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
       {noteFor && (
         <NoteDialog target={noteFor} kinds={me.note_kinds} onClose={() => setNoteFor(null)}
           onSaved={async () => { setNoteFor(null); await load(); }} />
+      )}
+      {dateFor && (
+        <MonthlyDateDialog target={dateFor} onClose={() => setDateFor(null)}
+          onSaved={async () => { setDateFor(null); await load(); }} />
       )}
     </>
   );

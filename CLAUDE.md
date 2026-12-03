@@ -1659,3 +1659,46 @@ became 394 the day it shipped. No client ticked = empty lists.
 - **A test that changes a live setting must put back what was THERE**, not the
   default. The first-monthly check reset `support.first_monthly` to 7/3/1 over
   the operator's own 7/3, set minutes earlier; restored by hand.
+
+### First Monthly: status filter, one calendar, moving the date (2026-12-04)
+No migration.
+- **Clicking the "1st Monthly Status" header filters** (`PickTh` in
+  `sxSort.jsx`): the list is the statuses on the rows of the OPEN tab, with
+  counts, plus "No status yet". It filters what is already loaded -- the server
+  sends the whole tab -- so the tab counts do not move, and Export writes the
+  filtered rows. A new tab resets it to all; it is kept in `fmKeep` (`status`)
+  across opening a policy. Sorting that column lives in the same list.
+- **One date filter**: `SxDateRange.jsx` (All dates / Today / Last 7 days /
+  This month / Last month / Custom = two clicks on ONE calendar). Still the
+  POLICY date, still `{ from, to }`, so `GET /support/first-monthly` did not
+  change. Future days are not pickable. Days are ET (`todayET`).
+- **A drop-down on the desk goes through `sxPopover.jsx`**: it is portalled
+  into the `.sx` root and `position: fixed`. Left inside a grid header it is
+  clipped by `.sx-gridwrap` (overflow) and painted under the next sticky `th`.
+- **THE SECOND PLACE THE DESK CHANGES A SALE**:
+  `POST /support/policies/:saleId/monthly-date { monthly_date, note }`. Like the
+  cancel, it does not write the sale: it calls `setSaleMonthlyDate()` in
+  `routes/sales.js` (exported as `router.setSaleMonthlyDate`), which writes
+  ONLY `form_data.Monthly_Date` -- the field the sale form edits, and the one
+  place the date lives (no DB function or view reads it; verified in SQL) --
+  plus an `edit_history` entry (`action: 'monthly_date'`, `changes` in the
+  `{ from, to }` shape) and the actor stamp. Every other form_data key is left
+  as it was (checked: 32 keys before and after).
+- What follows the date: `first_monthly_steps.monthly_date` (the copy each
+  logged step carries) is updated for that sale, and a `support_notes`
+  `policy_update` line records "changed from X to Y". Nothing else needs
+  moving -- `stepStates()` recomputes what is due from the sale on every read.
+  A transfer gets it through the mig 360 trigger only if it holds that field
+  (254 do).
+- Refused: not a support agent, another client's policy, a cancelled policy,
+  a date before the policy date or more than a year after it, a date that is
+  not a real day, the date it already has.
+- UI: the date in the "1st Monthly date" column is a button for an agent, and
+  **1st Monthly Date** on the policy toolbar; one dialog,
+  `MonthlyDateDialog.jsx`. `work.can_monthly_date` on `GET /support/policies/:id`.
+- 369 sales hold a Monthly_Date that is not a date ("15th"). They never appear
+  on the First Monthly list (ISO only), so they are reachable only from the
+  policy screen, where the dialog shows the old text and asks for a real date.
+- Tested 2026-12-04: 17 in-process refusal checks on the live DB (no sale
+  changed) + the write itself in a ROLLED-BACK transaction (date set, steps
+  updated, field audit row written). NOT clicked through in a browser.
