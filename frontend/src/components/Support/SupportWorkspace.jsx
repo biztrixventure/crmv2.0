@@ -7,6 +7,7 @@
 //   In Progress  customers I am working
 //   Follow-ups   cases with a call-back time, soonest first
 //   Saved / Not Saved
+//   Tagged Closers  the closers I tagged and what each one answered
 //   My Stats     my own numbers for a date range
 //
 // Every column header sorts on click. These lists are paged, so the sort is
@@ -29,6 +30,7 @@ import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import PolicyScreen from './PolicyScreen';
 import FirstMonthly from './FirstMonthly';
 import Delinquent from './Delinquent';
+import TaggedClosers from './TaggedClosers';
 import SupportColorStyle from './supportColors';
 import CancelPolicyDialog from './CancelPolicyDialog';
 import { SortTh, useClientSort } from './sxSort';
@@ -46,6 +48,7 @@ const VIEWS = [
   { key: 'followups', label: 'Follow-ups',  kind: 'cases' },
   { key: 'saved',     label: 'Saved',       kind: 'cases' },
   { key: 'lost',      label: 'Not Saved',   kind: 'cases' },
+  { key: 'tagged',    label: 'Tagged Closers', kind: 'tags' },
   { key: 'stats',     label: 'My Stats',    kind: 'stats' },
 ];
 const PAGE = 50;
@@ -103,6 +106,7 @@ export default function SupportWorkspace() {
   // First Monthly unmounts while a policy is open; its tab, dates and search
   // wait here so the list comes back as it was left.
   const fmKeep = useRef({});
+  const tagKeep = useRef({});                         // same, for Tagged Closers
   const [cancelFor, setCancelFor] = useState(null);   // the active policy being cancelled
 
   const kind = VIEWS.find((v) => v.key === view)?.kind;
@@ -117,7 +121,7 @@ export default function SupportWorkspace() {
 
   const load = useCallback(async () => {
     if (!me) return;
-    if (kind === 'fm' || kind === 'del') return;   // these two load themselves
+    if (kind === 'fm' || kind === 'del' || kind === 'tags') return;   // these load themselves
     const id = ++reqId.current;
     setLoading(true); setError('');
     const sortParams = serverSort ? { sort: serverSort.key, dir: serverSort.dir } : {};
@@ -184,7 +188,7 @@ export default function SupportWorkspace() {
         {VIEWS.map((v) => (
           <button key={v.key} type="button" role="tab" aria-selected={view === v.key} className="sx-tab" onClick={() => pickView(v.key)}>
             {v.key === 'cancelled' && <Search size={14} />}{v.label}
-            {view === v.key && v.kind !== 'stats' && v.kind !== 'fm' && v.kind !== 'del' && <span className="sx-count">({total.toLocaleString()})</span>}
+            {view === v.key && v.kind !== 'stats' && v.kind !== 'fm' && v.kind !== 'del' && v.kind !== 'tags' && <span className="sx-count">({total.toLocaleString()})</span>}
           </button>
         ))}
       </div>
@@ -215,6 +219,8 @@ export default function SupportWorkspace() {
         <FirstMonthly me={me} canWork={me.can_work} keep={fmKeep.current} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'del' ? (
         <Delinquent me={me} canWork={me.can_work} onOpenSale={(id) => setOpenSale(id)} />
+      ) : kind === 'tags' ? (
+        <TaggedClosers keep={tagKeep.current} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'stats' ? (
         <StatsView stats={stats} range={range} setRange={setRange} loading={loading} error={error} onRefresh={load} outcomes={me.outcomes} />
       ) : (

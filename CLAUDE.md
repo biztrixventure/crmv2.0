@@ -1702,3 +1702,19 @@ No migration.
 - Tested 2026-12-04: 17 in-process refusal checks on the live DB (no sale
   changed) + the write itself in a ROLLED-BACK transaction (date set, steps
   updated, field audit row written). NOT clicked through in a browser.
+
+### Support desk: Tagged Closers tab (2026-12-04)
+No migration. A closer's reply to a tag showed ONLY in the History of that
+policy, so an agent opened every policy they had tagged to see who had answered.
+- Tab **Tagged Closers** on the agent desk, beside My Stats
+  (`components/Support/TaggedClosers.jsx`): All / Waiting for closer / Closer
+  replied, with counts; what was asked, the closer's reply and when; a waiting
+  row says how long. Search and sort are in the browser (the list is the newest
+  500). Row click opens the policy. Its tab + search live in the parent's
+  `tagKeep` ref, like `fmKeep`.
+- `GET /support/tags/sent` (behind `gate`): an agent gets the tags THEY wrote
+  (`tagged_by`); a viewer gets every agent's, scoped by `access.clients` on the
+  tag's own `client_name`, and `all_agents:true` adds a "Tagged by" column.
+- Refreshes itself on the `support_tag_done` notification (`useLiveRefresh`).
+- Tested 2026-12-04: 10 read-only in-process checks on the live DB (17 tags,
+  5 open). NOT clicked through in a browser.

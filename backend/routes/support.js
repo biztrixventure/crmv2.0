@@ -806,6 +806,43 @@ router.post('/policies/:saleId/tags', gate(async (req, res, access) => {
   res.json({ tag: { ...tag, tagged_name: closer.name } });
 }));
 
+// ── GET /support/tags/sent -- the closers I tagged, and what they answered ──
+// The agent's side of a tag. Without it the only place a closer's reply showed
+// was the History of each policy, so an agent had to open every policy they
+// had tagged to find out which ones were answered.
+//   an agent  -> the tags THEY wrote;
+//   a viewer  -> every tag on the clients the desk works (same scope as lists).
+// status = open (waiting on the closer) | done (answered) | anything else = all.
+router.get('/tags/sent', gate(async (req, res, access) => {
+  const status = ['open', 'done'].includes(req.query.status) ? req.query.status : null;
+  const scoped = (q) => {
+    if (!access.isViewer) return q.eq('tagged_by', req.user.id);
+    if (access.clients === null) return q;
+    if (!access.clients.length) return q.eq('id', '00000000-0000-0000-0000-000000000000');
+    return q.in('client_name', access.clients);
+  };
+  const head = (st) => scoped(supabaseAdmin.from('retention_tags').select('id', { count: 'exact', head: true })).eq('status', st);
+  let q = scoped(supabaseAdmin.from('retention_tags')
+    .select('id, sale_id, tagged_user_id, tagged_by, note, status, closer_note, created_at, done_at, client_name, customer_name, reference_no'))
+    .order('created_at', { ascending: false }).limit(500);
+  if (status) q = q.eq('status', status);
+  const [{ data, error }, open, done] = await Promise.all([q, head('open'), head('done')]);
+  if (error) return res.status(500).json({ error: error.message });
+
+  const tags = data || [];
+  const names = await namesOf(tags.flatMap(t => [t.tagged_user_id, t.tagged_by]));
+  res.json({
+    counts: { open: open.count || 0, done: done.count || 0 },
+    all_agents: access.isViewer,
+    tags: tags.map(t => ({
+      ...t,
+      closer_name: names[t.tagged_user_id] || 'Closer',
+      tagged_by_name: names[t.tagged_by] || 'Support',
+      mine: t.tagged_by === req.user.id,
+    })),
+  });
+}));
+
 // ── GET /support/tags/mine -- the policies I have been tagged on ────────────
 // NOT behind gate(): this is the closer's door. It returns ONLY tags that name
 // the caller, with just enough of the sale to act on it.
