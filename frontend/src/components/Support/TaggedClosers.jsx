@@ -32,7 +32,8 @@ const waited = (from, now) => {
 
 // keep: the parent's ref -- this list unmounts while a policy is open on top
 // of it, and the tab and search must be as they were left on the way back.
-export default function TaggedClosers({ onOpenSale, keep = {} }) {
+// everyone: Support Reports asks for every agent's tags (the server allows it for a viewer only).
+export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgents = false }) {
   const [view, setView] = useState(keep.view || 'all');
   const [searchInput, setSearchInput] = useState(keep.search || '');
   const [search, setSearch] = useState(keep.search || '');
@@ -44,12 +45,12 @@ export default function TaggedClosers({ onOpenSale, keep = {} }) {
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const r = await client.get('support/tags/sent', { params: { status: view === 'all' ? undefined : view } });
+      const r = await client.get('support/tags/sent', { params: { status: view === 'all' ? undefined : view, all: allAgents ? 1 : undefined } });
       setData(r.data);
     } catch (e) {
       setError(errText(e, 'Could not load the tagged closers.'));
     } finally { setLoading(false); }
-  }, [view]);
+  }, [view, allAgents]);
 
   useEffect(() => { load(); }, [load]);
   useLiveRefresh(LIVE_TYPES, load);

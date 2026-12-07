@@ -7,6 +7,11 @@
 //                    Click a row to open the policy (read-only).
 //   Agents & Clients which clients each support agent works. An agent with no
 //                    client sees nothing, so this is where a new one is set up.
+//   In Progress / Follow-ups / Saved / Not Saved / Tagged Closers
+//                    the agents' own lists, for every agent (DESK_TABS). They
+//                    are the desk's component (SupportWorkspace fixedView),
+//                    read-only -- Client Policies already is its Cancelled +
+//                    Active lists.
 //
 // There is no approval step here any more (mig 357): a support agent's Saved
 // is final and never changes the sale, so there is nothing to approve.
@@ -24,6 +29,7 @@ import FirstMonthly from './FirstMonthly';
 import Delinquent from './Delinquent';
 import ReportFiles from './ReportFiles';
 import ClientPolicies from './ClientPolicies';
+import SupportWorkspace from './SupportWorkspace';
 import FollowUpSetup from './FollowUpSetup';
 import SupportColorStyle from './supportColors';
 import SupportColorsEditor from './SupportColorsEditor';
@@ -38,11 +44,19 @@ const TABS = [
   ['report', 'Agent Report'],
   ['calls', 'Support & Retention'],
   ['client_policies', 'Client Policies'],
+  ['mine', 'In Progress'],
+  ['followups', 'Follow-ups'],
+  ['saved', 'Saved'],
+  ['lost', 'Not Saved'],
+  ['tagged', 'Tagged Closers'],
   ['first_monthly', 'First Monthly'],
   ['delinquent', 'Delinquent'],
   ['files', 'Report Files'],
   ['agents', 'Agents & Clients'],
 ];
+
+// The agents' own lists, shown here for every agent. The key IS the desk's view key.
+const DESK_TABS = ['mine', 'followups', 'saved', 'lost', 'tagged'];
 
 // CSV cell: quote, double the quotes, and defuse a leading = + - @ so a
 // spreadsheet never runs an agent's typed story as a formula.
@@ -75,6 +89,8 @@ const AGENT_COLS = [
   ['fm_calls', '1st monthly calls', true], ['fm_agreed', 'Agreed to pay', true], ['fm_closed', 'Monthly status set', true],
   // Written without a retention call (mig 365)
   ['policy_updates', 'Policy updates', true], ['comments', 'Comments', true],
+  // Calls the agent made to the customer (mig 366)
+  ['follow_up_calls', 'Follow-up calls', true],
 ];
 
 export default function SupportReports() {
@@ -113,7 +129,7 @@ export default function SupportReports() {
     if (!me) return;
     setLoading(true); setError('');
     try {
-      if (['colors', 'setup', 'first_monthly', 'delinquent', 'files', 'client_policies'].includes(tab)) return;   // colours came with /me; the others load themselves
+      if (['colors', 'setup', 'first_monthly', 'delinquent', 'files', 'client_policies', ...DESK_TABS].includes(tab)) return;   // colours came with /me; the others load themselves
       if (tab === 'agents') await loadAgents();
       else await loadReport();
     } catch (e) {
@@ -201,6 +217,7 @@ export default function SupportReports() {
                       <div className="sx-stat"><b>{t.fm_agreed}</b>Agreed to pay</div>
                       <div className="sx-stat"><b>{t.fm_closed}</b>Monthly status set</div>
                       <div className="sx-stat"><b>{t.policy_updates}</b>Policy updates</div>
+                      <div className="sx-stat"><b>{t.follow_up_calls || 0}</b>Follow-up calls</div>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
                       <button type="button" className="sx-btn" disabled={!report.agents.length}
@@ -322,6 +339,8 @@ export default function SupportReports() {
           )}
 
           {tab === 'client_policies' && <ClientPolicies me={me} onOpenSale={setOpenSale} />}
+
+          {DESK_TABS.includes(tab) && <SupportWorkspace key={tab} fixedView={tab} me={me} />}
 
           {tab === 'first_monthly' && (
             <FirstMonthly me={me} canWork={false} keep={fmKeep.current} onOpenSale={setOpenSale} onExport={exportCsv} />

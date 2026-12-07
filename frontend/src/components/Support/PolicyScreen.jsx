@@ -22,7 +22,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ArrowLeft, ChevronLeft, ChevronRight, PhoneCall, CheckCircle2, XCircle, RotateCcw,
-  RefreshCw, IdCard, Car, UserPlus, MessageSquarePlus, FilePen, Ban, CalendarClock,
+  RefreshCw, IdCard, Car, UserPlus, MessageSquarePlus, FilePen, Ban, CalendarClock, PhoneOutgoing,
 } from 'lucide-react';
 import client from '../../api/client';
 import SxDialog from './SxDialog';
@@ -148,7 +148,7 @@ export default function PolicyScreen({
     }
     // Comments and policy-update calls (mig 365): written without a retention call.
     (data.notes || []).forEach((n) => rows.push({
-      id: `note-${n.id}`, at: n.created_at, kind: 'note', type: n.kind === 'policy_update' ? 'Policy Update' : 'Comment',
+      id: `note-${n.id}`, at: n.created_at, kind: 'note', type: n.kind === 'policy_update' ? 'Policy Update' : n.kind === 'follow_up_call' ? 'Follow-up Call' : 'Comment',
       who: n.agent_name, what: n.kind_label, detail: n.note,
     }));
     (data.history || []).forEach((h) => rows.push({
@@ -227,7 +227,7 @@ export default function PolicyScreen({
     ['history', `History (${timeline.length})`],
     ['payments', 'Payments'],
   ];
-  const KINDS = [['', 'Everything'], ['call', 'Calls'], ['tag', 'Tags'], ['status', 'Saved / Not Saved'], ['note', 'Comments / Policy updates'], ['fm', 'First Monthly'], ['pay', 'Payments (report)'], ['policy', 'Policy events']];
+  const KINDS = [['', 'Everything'], ['call', 'Calls'], ['tag', 'Tags'], ['status', 'Saved / Not Saved'], ['note', 'Follow-up calls / Comments / Updates'], ['fm', 'First Monthly'], ['pay', 'Payments (report)'], ['policy', 'Policy events']];
 
   return (
     <>
@@ -248,6 +248,8 @@ export default function PolicyScreen({
             <button type="button" className="sx-tool" onClick={() => open('tag')} disabled={!canLog}><UserPlus size={15} /> Tag Closer</button>
             <span className="sx-tool-sep" />
             {/* Not retention work: no case is opened, the customer is not claimed. */}
+            <button type="button" className="sx-tool" disabled={!data.work?.can_note} title="You called the customer to follow up. Logged without starting a retention case."
+              onClick={() => setNoteFor({ saleId: p.id, customer: p.customer_name, kind: 'follow_up_call' })}><PhoneOutgoing size={15} /> Follow-up Call</button>
             <button type="button" className="sx-tool" disabled={!data.work?.can_note} title="The customer called to update the policy. Logged without starting a retention case."
               onClick={() => setNoteFor({ saleId: p.id, customer: p.customer_name, kind: 'policy_update' })}><FilePen size={15} /> Policy Update</button>
             <button type="button" className="sx-tool" disabled={!data.work?.can_note} title="Add a comment without logging a call"
@@ -462,7 +464,7 @@ export default function PolicyScreen({
       {noteFor && (
         <NoteDialog target={noteFor} kinds={noteKinds} onClose={() => setNoteFor(null)}
           onSaved={async (k) => {
-            setNoteFor(null); setFlash(k === 'policy_update' ? 'Policy update logged.' : 'Comment added.');
+            setNoteFor(null); setFlash(k === 'policy_update' ? 'Policy update logged.' : k === 'follow_up_call' ? 'Follow-up call logged.' : 'Comment added.');
             await load(); setTab('history'); onChanged?.();
           }} />
       )}

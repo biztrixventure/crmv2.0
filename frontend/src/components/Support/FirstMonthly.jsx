@@ -16,10 +16,14 @@
 // dates picked, the list is the working window: first monthlies from a week
 // ago to a week ahead.
 //
-// Clicking the "1st Monthly Status" header lists the statuses on the rows of
-// the open tab; picking one keeps only those policies. It filters what is
-// already loaded -- the server has sent the whole tab -- so the counts on the
-// tab buttons do not move.
+// EVERY column header filters: clicking it lists the values in that column on
+// the open tab, and picking one keeps only those policies (several columns can
+// be filtered at once). It filters what is already loaded -- the server has
+// sent the whole tab -- so the counts on the tab buttons do not move.
+//
+// "Follow-up calls" counts the calls an agent MADE to the customer and logged
+// with the Follow-up call button (mig 366). They are not retention calls: no
+// case is opened. The same lines show in the policy History.
 //
 // An agent can also move a policy's 1st monthly date from here: that changes
 // the sale itself (see MonthlyDateDialog).
@@ -31,15 +35,15 @@
 // One component, two homes: the agent's desk (canWork) and Support Reports
 // (read-only, with Export).
 // ============================================================================
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { RefreshCw, Search, Download, PhoneCall, MessageSquarePlus, FilePen } from 'lucide-react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { RefreshCw, Search, Download, PhoneCall, PhoneOutgoing, MessageSquarePlus, FilePen } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import StepDialog from './StepDialog';
 import NoteDialog from './NoteDialog';
 import MonthlyDateDialog from './MonthlyDateDialog';
 import SxDateRange from './SxDateRange';
-import { SortTh, PickTh, useClientSort } from './sxSort';
+import { PickTh, useClientSort, useColumnFilters } from './sxSort';
 import { day, dateTime, saleStatus, errText } from './supportFormat';
 import { fmTone } from './fmTone';
 
@@ -52,6 +56,7 @@ const EMPTY = {
   all: 'No policies in this date range.',
 };
 const LIVE_TYPES = ['support_first_monthly_due'];
+const NO_ROWS = [];
 
 // What a cell says for a step that has NOT been logged.
 const WAITING = {
@@ -61,8 +66,9 @@ const WAITING = {
   missed: 'Missed',
 };
 // A policy whose status nobody has set yet still needs a line in the filter.
-const NO_STATUS = '__none';
-const statusKey = (r) => (r.steps.final?.state === 'done' ? (r.steps.final.result || NO_STATUS) : NO_STATUS);
+const statusCell = (r) => (r.steps.final?.state === 'done' && r.steps.final.result
+  ? [r.steps.final.result, r.steps.final.result_label || r.steps.final.result]
+  : ['', 'No status yet']);
 const cellText = (s) => {
   if (s.state === 'done') return s.result_label || 'Done';
   const w = WAITING[s.state];
@@ -81,12 +87,11 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
   const [edit, setEdit] = useState(null);                        // the step being logged
   const [noteFor, setNoteFor] = useState(null);                  // { saleId, customer, kind }
   const [dateFor, setDateFor] = useState(null);                  // the policy whose 1st monthly date is being moved
-  const [statusPick, setStatusPick] = useState(kept.status || '');   // '' = every status
   const reqId = useRef(0);
 
   // Written during render, not in an effect: an effect's write can be lost when
   // the parent unmounts this list in the same commit that opens a policy.
-  if (keep) { keep.view = view; keep.range = range; keep.search = search; keep.status = statusPick; }
+  if (keep) { keep.view = view; keep.range = range; keep.search = search; }
 
   const fmCfg = me.first_monthly || { follow_ups: [], results: [], statuses: [] };
   const followUps = data?.follow_ups || fmCfg.follow_ups || [];
@@ -115,30 +120,36 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
   // (the setting changed between two loads) reads as an empty cell.
   const stepOf = (r, k) => r.steps[k] || { state: 'na' };
 
-  // The statuses on the rows of this tab, most common first, and the rows left
-  // once one is picked. Both from the same loaded list, so they always agree.
-  const loaded = data?.policies;
-  const statusOptions = useMemo(() => {
-    const by = new Map();
-    (loaded || []).forEach((r) => {
-      const key = statusKey(r);
-      const cur = by.get(key) || { key, label: key === NO_STATUS ? 'No status yet' : (r.steps.final.result_label || key), count: 0 };
-      cur.count++; by.set(key, cur);
-    });
-    return [...by.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-  }, [loaded]);
-  const visible = useMemo(
-    () => (statusPick ? (loaded || []).filter((r) => statusKey(r) === statusPick) : (loaded || [])),
-    [loaded, statusPick],
-  );
-  const pickedLabel = statusPick ? (statusOptions.find((o) => o.key === statusPick)?.label || 'that status') : '';
+  // One filter per column, all from the same loaded list, so the lists offered
+  // and the rows left always agree.
+  const loaded = data?.policies || NO_ROWS;
+  const COLS = [
+    ['policy_date', 'Policy date'], ['monthly', '1st Monthly date'], ['phone', 'CLI'], ['customer', 'Customer'],
+    ['client', 'Client'], ['policy', 'Policy #'], ['status', 'Status'],
+    ...followUps.map((f) => [f.step, f.label]),
+    ['final', '1st Monthly Status'], ['late', 'Days late'], ['calls', 'Follow-up calls'], ['notes', 'Comments'],
+  ];
+  const colLabel = Object.fromEntries(COLS);
+  const cols = useColumnFilters(loaded, {
+    policy_date: (r) => [r.sale_date, day(r.sale_date)], monthly: (r) => [r.monthly_date, day(r.monthly_date)],
+    phone: (r) => r.customer_phone, customer: (r) => r.customer_name, client: (r) => r.client_name,
+    policy: (r) => r.policy_number || r.reference_no,
+    status: (r) => (saleStatus(r.status).tone === 'cancelled' ? 'Cancelled' : 'Open'),
+    ...Object.fromEntries(followUps.map((f) => [f.step, (r) => cellText(stepOf(r, f.step))])),
+    final: statusCell,
+    late: (r) => (r.delinquent?.days_delinquent != null ? [r.delinquent.days_delinquent, String(r.delinquent.days_delinquent)] : ['', 'Not late']),
+    calls: (r) => [r.follow_up_calls || 0, r.follow_up_calls ? String(r.follow_up_calls) : 'None yet'],
+    notes: (r) => [r.notes?.last ? 'yes' : '', r.notes?.last ? 'Has a comment' : 'No comment'],
+  }, kept.filters);
+  if (keep) keep.filters = cols.filters;
+  const visible = cols.visible;
 
   const rows = useClientSort(visible, {
     policy_date: (r) => r.sale_date, monthly: (r) => r.monthly_date, phone: (r) => r.customer_phone,
     customer: (r) => r.customer_name, client: (r) => r.client_name, policy: (r) => r.policy_number || r.reference_no,
     status: (r) => saleStatus(r.status).label,
     ...Object.fromEntries(stepKeys.map((k) => [k, (r) => cellText(stepOf(r, k))])),
-    late: (r) => r.delinquent?.days_delinquent ?? -1, notes: (r) => r.notes?.last?.note,
+    late: (r) => r.delinquent?.days_delinquent ?? -1, calls: (r) => r.follow_up_calls || 0, notes: (r) => r.notes?.last?.note,
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
 
@@ -155,7 +166,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
     `first-monthly_${view}_${data.window.date_from}_${data.window.date_to}.csv`,
     ['Policy date', '1st Monthly date', 'CLI', 'Customer', 'Client', 'Policy #', 'Status',
       ...fuKeys.flatMap((k) => [stepLabel(k), `${stepLabel(k)} by`]),
-      '1st Monthly date Status', 'Status by', 'Status from', 'Days delinquent', 'Notes', 'Comments'],
+      '1st Monthly date Status', 'Status by', 'Status from', 'Days delinquent', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
     rows.sorted.map((r) => [
       day(r.sale_date), day(r.monthly_date), r.customer_phone, r.customer_name, r.client_name,
       r.policy_number || r.reference_no, saleStatus(r.status).label,
@@ -163,21 +174,23 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
       cellText(r.steps.final), r.steps.final.agent_name || '',
       r.steps.final.state === 'done' ? (r.steps.final.source === 'file' ? 'Uploaded report' : 'Agent') : '',
       r.delinquent?.days_delinquent ?? '',
+      r.follow_up_calls || 0,
+      r.last_follow_up ? `${dateTime(r.last_follow_up.created_at)} ${r.last_follow_up.agent_name || ''}: ${r.last_follow_up.note}` : '',
       stepKeys.map((k) => (stepOf(r, k).note ? `${stepLabel(k)}: ${stepOf(r, k).note}` : '')).filter(Boolean).join(' | '),
       r.notes?.last ? `${r.notes.last.kind_label}: ${r.notes.last.note}` : '',
     ]),
   );
 
   const filtered = !!(range.from || range.to);
-  const colCount = 9 + stepKeys.length;
+  const colCount = 10 + stepKeys.length;
 
   return (
     <>
       <form className="sx-searchbar" onSubmit={(e) => { e.preventDefault(); setSearch(searchInput.trim()); }}>
         {VIEWS.map(([k, label]) => (
-          // A status picked on one tab is usually not on the next one, so a new tab starts on all of them.
+          // A value picked on one tab is usually not on the next one, so a new tab starts unfiltered.
           <button key={k} type="button" className={`sx-btn ${view === k ? 'sx-btn-go' : ''}`} aria-pressed={view === k}
-            onClick={() => { if (k !== view) setStatusPick(''); setView(k); }}>
+            onClick={() => { if (k !== view) cols.clear(); setView(k); }}>
             {k === 'due' && <PhoneCall size={14} />} {label}{data?.counts ? ` (${data.counts[k]})` : ''}
           </button>
         ))}
@@ -201,37 +214,27 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
           {' '}Follow-ups: {followUps.map((f) => f.when).join(', ') || 'none'}. If the customer agrees, the later calls show N/A.
           {canWork ? ' Click a box to log or change it.' : ''}
           {' '}A declined status also puts the customer on the Delinquent tab. <b>(file)</b> = from the uploaded payment report.
-          {' '}Click <b>1st Monthly Status</b> at the top of its column to show one status only.
+          {' '}Click any column name to filter or sort by it. <b>Follow-up calls</b> = calls you made to the customer.
         </div>
-        {statusPick && (
+        {cols.active.length > 0 && (
           <div className="sx-note" style={{ marginBottom: 6 }}>
-            Showing only <b>{pickedLabel}</b>: {visible.length.toLocaleString()} of {(loaded || []).length.toLocaleString()} on this tab.{' '}
-            <button type="button" className="sx-link" onClick={() => setStatusPick('')}>Show all statuses</button>
+            Filtered by {cols.active.map((k) => colLabel[k] || k).join(', ')}: {visible.length.toLocaleString()} of {loaded.length.toLocaleString()} on this tab.{' '}
+            <button type="button" className="sx-link" onClick={cols.clear}>Clear all filters</button>
           </div>
         )}
         <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 300px)' }}>
           <table className="sx-grid">
             <thead>
               <tr>
-                <SortTh label="Policy date" k="policy_date" {...th} />
-                <SortTh label="1st Monthly date" k="monthly" {...th} />
-                <SortTh label="CLI" k="phone" {...th} />
-                <SortTh label="Customer" k="customer" {...th} />
-                <SortTh label="Client" k="client" {...th} />
-                <SortTh label="Policy #" k="policy" {...th} />
-                <SortTh label="Status" k="status" {...th} />
-                {followUps.map((f) => (
-                  <SortTh key={f.step} label={f.label} k={f.step} {...th} title={`${f.when} the first monthly`} />
+                {COLS.map(([k, label]) => (
+                  <PickTh key={k} label={label} k={k} {...th} {...cols.pick(k)} num={k === 'late' || k === 'calls'}
+                    allLabel={k === 'final' ? 'All statuses' : 'All'} />
                 ))}
-                <PickTh label="1st Monthly Status" k="final" {...th} options={statusOptions} value={statusPick}
-                  onPick={setStatusPick} allLabel="All statuses" />
-                <SortTh label="Days late" k="late" {...th} title="Days delinquent, from the client's latest Delinquent report" />
-                <SortTh label="Comments" k="notes" {...th} />
               </tr>
             </thead>
             <tbody>
               {!loading && rows.sorted.length === 0 && (
-                <tr><td colSpan={colCount}><div className="sx-empty">{statusPick && (loaded || []).length ? `No policy on this tab has the status "${pickedLabel}".` : EMPTY[view]}</div></td></tr>
+                <tr><td colSpan={colCount}><div className="sx-empty">{cols.active.length && loaded.length ? 'No policy on this tab matches the filters.' : EMPTY[view]}</div></td></tr>
               )}
               {rows.sorted.map((r) => {
                 const st = saleStatus(r.status);
@@ -279,10 +282,17 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                     <td className={`num ${r.delinquent ? 'fm-declined' : ''}`} title={r.delinquent ? [r.delinquent.decline_message, r.delinquent.due_amount ? `due ${r.delinquent.due_amount}` : ''].filter(Boolean).join(' - ') : ''}>
                       {r.delinquent ? <b>{r.delinquent.days_delinquent ?? ''}</b> : ''}
                     </td>
+                    <td className="num nowrap" title={r.last_follow_up ? ['Last follow-up call', r.last_follow_up.agent_name, dateTime(r.last_follow_up.created_at), r.last_follow_up.note].filter(Boolean).join(' - ') : 'No follow-up call logged yet'}>
+                      <b>{r.follow_up_calls || 0}</b>
+                      {canWork && st.tone !== 'cancelled' && (
+                        <button type="button" className="sx-tool" style={{ marginLeft: 6 }} title="Log a call you made to this customer"
+                          onClick={() => setNoteFor({ saleId: r.id, customer: r.customer_name, kind: 'follow_up_call' })}><PhoneOutgoing size={14} /> Log</button>
+                      )}
+                    </td>
                     <td className="fm-notes" title={r.notes?.last ? [r.notes.last.kind_label, r.notes.last.agent_name, dateTime(r.notes.last.created_at), r.notes.last.note].filter(Boolean).join(' - ') : ''}>
                       {r.notes?.last && (
                         <span className="fm-notes-text">
-                          {r.notes.last.kind === 'policy_update' && <b>Update: </b>}{r.notes.last.note}
+                          {r.notes.last.kind === 'policy_update' && <b>Update: </b>}{r.notes.last.kind === 'follow_up_call' && <b>Follow-up: </b>}{r.notes.last.note}
                           {r.notes.count > 1 && <span className="fm-file"> (+{r.notes.count - 1})</span>}
                         </span>
                       )}

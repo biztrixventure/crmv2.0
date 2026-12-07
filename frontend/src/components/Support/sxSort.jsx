@@ -33,33 +33,47 @@ export function SortTh({ label, k, sort, onSort, num = false, title }) {
 // A header that FILTERS: clicking the column name opens a list of the values
 // in that column, and picking one keeps only those rows ('' = all of them).
 // Sorting stays reachable from the same list, since the click no longer sorts.
-// options = [{ key, label, count }].
-export function PickTh({ label, k, sort, onSort, options, value, onPick, allLabel = 'All' }) {
+// options = [{ key, label, count }], or a function returning that list -- it is
+// only called while the list is open (or a value is picked), so a grid with a
+// filter on every header does not count every column on every render.
+// A long list (dates, names) gets a box to type in.
+const SEARCH_FROM = 9;
+export function PickTh({ label, k, sort, onSort, options, value, onPick, allLabel = 'All', num = false, title }) {
   const btn = useRef(null);
   const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const [find, setFind] = useState('');
+  const close = useCallback(() => { setOpen(false); setFind(''); }, []);
   const on = sort?.key === k;
-  const picked = options.find((o) => o.key === value);
-  const total = options.reduce((n, o) => n + o.count, 0);
+  const list = open || value ? (typeof options === 'function' ? options() : options) : [];
+  const picked = list.find((o) => o.key === value);
+  const total = list.reduce((n, o) => n + o.count, 0);
+  const needle = find.trim().toLowerCase();
+  const shown = needle ? list.filter((o) => String(o.label).toLowerCase().includes(needle)) : list;
   const choose = (key) => { onPick(key); close(); };
   const sortBy = (dir) => { onSort(on && sort.dir === dir ? null : { key: k, dir }); close(); };
   return (
-    <th aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-      <button ref={btn} type="button" className={`sx-sort ${value || on ? 'on' : ''}`} onClick={() => setOpen((o) => !o)}
-        aria-haspopup="dialog" aria-expanded={open} title={`Filter by ${label}`}>
+    <th className={num ? 'num' : ''} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button ref={btn} type="button" className={`sx-sort ${value || on ? 'on' : ''}`} onClick={() => (open ? close() : setOpen(true))}
+        aria-haspopup="dialog" aria-expanded={open} title={title || `Filter or sort by ${label}`}>
         <span>{label}{value ? `: ${picked?.label || value}` : ''}</span>
-        <Filter size={12} aria-hidden="true" /><ChevronDown size={13} aria-hidden="true" />
+        {value ? <Filter size={12} aria-hidden="true" /> : null}
+        {on ? (sort.dir === 'asc' ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />) : <ChevronDown size={13} aria-hidden="true" />}
       </button>
       <SxPopover anchor={btn} open={open} onClose={close} width={250} label={`${label} filter`}>
+        {list.length >= SEARCH_FROM && (
+          <input className="sx-input sx-pop-find" value={find} onChange={(e) => setFind(e.target.value)} autoFocus
+            placeholder={`Find in ${label}`} aria-label={`Find in ${label}`} />
+        )}
         <button type="button" className={`sx-pop-item ${!value ? 'on' : ''}`} onClick={() => choose('')}>
           <span>{allLabel}</span><span className="sx-pop-count">{total}</span>
         </button>
-        {options.map((o) => (
+        {shown.map((o) => (
           <button key={o.key} type="button" className={`sx-pop-item ${value === o.key ? 'on' : ''}`} onClick={() => choose(o.key)}>
             <span>{o.label}</span><span className="sx-pop-count">{o.count}</span>
           </button>
         ))}
-        {/* The picked status is no longer in the list (the tab or the dates changed). */}
+        {needle && shown.length === 0 && <div className="sx-hint" style={{ padding: '4px 8px' }}>Nothing matches.</div>}
+        {/* The picked value is no longer in the list (the tab or the dates changed). */}
         {value && !picked && (
           <button type="button" className="sx-pop-item on" onClick={() => choose('')}>
             <span>{value} (none here) - show all</span><span className="sx-pop-count">0</span>
@@ -102,4 +116,45 @@ export function useClientSort(rows, getters) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, sort]);
   return { sorted, sort, setSort };
+}
+
+// ── a filter on every column ────────────────────────────────────────────────
+// For a list that is loaded WHOLE (First Monthly). getters: { columnKey: (row)
+// => value }. A getter may answer [key, label] when what is compared is not
+// what is shown (an ISO day shown as 12/04/2026); a blank key is one "(blank)"
+// line, or the label the getter gave for it ("No status yet").
+// The lists offered in a column are counted from the rows the OTHER filters
+// leave, so two filters can never be combined into an empty grid by accident.
+export const NONE = '__none';
+const cellOf = (get, row) => {
+  const v = get(row);
+  const [key, label] = Array.isArray(v) ? v : [v, v];
+  return blank(key) ? [NONE, blank(label) ? '(blank)' : String(label)] : [String(key), String(blank(label) ? key : label)];
+};
+export function useColumnFilters(rows, getters, initial) {
+  const [filters, setFilters] = useState(initial || {});
+  const active = Object.keys(filters).filter((k) => filters[k] && getters[k]);
+  const passes = (row, keys) => keys.every((k) => cellOf(getters[k], row)[0] === filters[k]);
+  const visible = useMemo(
+    () => (active.length ? rows.filter((r) => passes(r, active)) : rows),
+    // getters is a fresh object each render; the keys it holds do not change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, filters],
+  );
+  const optionsFor = (k) => () => {
+    const others = active.filter((a) => a !== k);
+    const by = new Map();
+    rows.forEach((r) => {
+      if (!passes(r, others)) return;
+      const [key, label] = cellOf(getters[k], r);
+      const cur = by.get(key) || { key, label, count: 0 };
+      cur.count++; by.set(key, cur);
+    });
+    return [...by.values()].sort((a, b) => (a.key === NONE ? 1 : b.key === NONE ? -1 : cmp(a.key, b.key)));
+  };
+  const setFilter = (k, v) => setFilters((f) => { const next = { ...f }; if (v) next[k] = v; else delete next[k]; return next; });
+  const clear = useCallback(() => setFilters({}), []);
+  // The header props for column k.
+  const pick = (k) => ({ options: optionsFor(k), value: filters[k] || '', onPick: (v) => setFilter(k, v) });
+  return { filters, active, visible, pick, clear };
 }

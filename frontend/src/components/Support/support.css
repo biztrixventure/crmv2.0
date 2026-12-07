@@ -170,6 +170,7 @@
 .sx-pop-item.on { font-weight: 600; background: var(--sx-sel); }
 .sx-pop-count { color: var(--sx-ink-soft); font-variant-numeric: tabular-nums; font-weight: 400; }
 .sx-pop-sep { height: 1px; margin: 3px 0; background: var(--sx-line-soft); }
+.sx-pop-find { width: 100%; margin-bottom: 3px; }
 .sx-range-btn.on { border-color: #3c7fb1; background: linear-gradient(#f0f8ff, #c6e0f7); }
 .sx-range { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px; }
 .sx-range-presets { border-right: 1px solid var(--sx-line-soft); padding-right: 3px; }

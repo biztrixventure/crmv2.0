@@ -9,9 +9,17 @@ import client from '../../api/client';
 import SxDialog from './SxDialog';
 import { errText } from './supportFormat';
 
-const FALLBACK = [{ key: 'comment', label: 'Comment' }, { key: 'policy_update', label: 'Policy update call' }];
+const FALLBACK = [{ key: 'comment', label: 'Comment' }, { key: 'policy_update', label: 'Policy update call' }, { key: 'follow_up_call', label: 'Follow-up call' }];
+const TITLE = { comment: 'Comment', policy_update: 'Policy Update', follow_up_call: 'Follow-up Call' };
+const FIELD = { comment: 'Comment:', policy_update: 'What was updated:', follow_up_call: 'What happened:' };
+const HINT = {
+  comment: 'Write your comment.',
+  policy_update: 'What the customer asked to change and what you did.',
+  follow_up_call: 'Did the customer answer? What did they say? What is next?',
+};
 const HELP = {
   comment: 'A note for yourself and the team. Shown in the policy History and on the First Monthly list.',
+  follow_up_call: 'A call YOU made to the customer to follow up. It is counted on the First Monthly list and shown in the policy History. It does not start a retention case.',
   policy_update: 'The customer called to change something on the policy (miles, address, card, payment date). It is recorded as a call but does not start a retention case.',
 };
 
@@ -34,7 +42,7 @@ export default function NoteDialog({ target, kinds, onClose, onSaved }) {
   };
 
   return (
-    <SxDialog title={`${kind === 'policy_update' ? 'Policy Update' : 'Comment'} - ${target.customer || 'Customer'}`} onClose={onClose} busy={busy}
+    <SxDialog title={`${TITLE[kind] || 'Note'} - ${target.customer || 'Customer'}`} onClose={onClose} busy={busy}
       footer={<>
         <button type="button" className="sx-btn" onClick={onClose} disabled={busy}>Cancel</button>
         <button type="button" className="sx-btn sx-btn-go" disabled={busy || note.trim().length < 3} onClick={save}>
@@ -52,10 +60,10 @@ export default function NoteDialog({ target, kinds, onClose, onSaved }) {
         </div>
       </div>
       <div className="sx-fld">
-        <label htmlFor="sx-note-text">{kind === 'policy_update' ? 'What was updated:' : 'Comment:'}</label>
+        <label htmlFor="sx-note-text">{FIELD[kind] || 'Note:'}</label>
         <textarea id="sx-note-text" className="sx-textarea" value={note} maxLength={4000} autoFocus
           onChange={(e) => setNote(e.target.value)}
-          placeholder={kind === 'policy_update' ? 'What the customer asked to change and what you did.' : 'Write your comment.'} />
+          placeholder={HINT[kind] || ''} />
       </div>
     </SxDialog>
   );

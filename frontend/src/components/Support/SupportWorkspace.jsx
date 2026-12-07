@@ -22,6 +22,10 @@
 // Clicking a row opens the PolicyScreen; its toolbar steps "Policy 3 of 50"
 // through the list that was on screen. The server decides what each list
 // holds (routes/support.js) -- this component only asks.
+//
+// Support Reports mounts the SAME lists for the admin (`fixedView` + `me`): one
+// list with no tab strip, read-only, and an Agent column because the server
+// hands a viewer every agent's cases. Nothing is re-implemented there.
 // ============================================================================
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Search, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -61,6 +65,7 @@ const PAGE_SORT = {
   policies: { retention: (r) => (r.case ? caseStatus(r.case.status).label : '') },
   cases: {
     phone: (r) => r.sale?.customer_phone || '',
+    agent: (r) => r.agent_name || '',
     monthly_date: (r) => (r.sale?.monthly_date && r.sale.monthly_date !== '-' ? r.sale.monthly_date : ''),
     policy_status: (r) => (r.sale ? saleStatus(r.sale.status).label : ''),
   },
@@ -82,10 +87,11 @@ export function Legend({ outcomes, colors }) {
   );
 }
 
-export default function SupportWorkspace() {
-  const [me, setMe] = useState(null);
+export default function SupportWorkspace({ fixedView = null, me: meProp = null }) {
+  const embedded = !!fixedView;
+  const [me, setMe] = useState(meProp);
   const [meError, setMeError] = useState('');
-  const [view, setView] = useState('cancelled');
+  const [view, setView] = useState(fixedView || 'cancelled');
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -114,9 +120,11 @@ export default function SupportWorkspace() {
   const serverSort = sort && !pageSorter ? sort : null;
 
   useEffect(() => {
+    if (meProp) return;                                // Support Reports already asked
     client.get('support/me')
       .then((r) => setMe(r.data))
       .catch((e) => setMeError(errText(e, 'Could not open the support desk.')));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const load = useCallback(async () => {
@@ -135,7 +143,7 @@ export default function SupportWorkspace() {
         });
         if (id === reqId.current) { setRows(r.data.policies || []); setTotal(r.data.total || 0); }
       } else {
-        const r = await client.get('support/cases', { params: { view, page, limit: PAGE, ...sortParams } });
+        const r = await client.get('support/cases', { params: { view, page, limit: PAGE, all: embedded ? 1 : undefined, ...sortParams } });
         if (id === reqId.current) { setRows(r.data.cases || []); setTotal(r.data.total || 0); }
       }
     } catch (e) {
@@ -145,7 +153,7 @@ export default function SupportWorkspace() {
     }
     // serverSort is derived from sort; its key + dir are the real inputs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me, kind, view, page, search, clientFilter, range.from, range.to, serverSort?.key, serverSort?.dir]);
+  }, [me, kind, view, page, search, clientFilter, range.from, range.to, serverSort?.key, serverSort?.dir, embedded]);
 
   useEffect(() => { load(); }, [load]);
   // A follow-up coming due, or a closer finishing a tag, arrives as a
@@ -175,23 +183,25 @@ export default function SupportWorkspace() {
   const shownSale = openSale || openId;
   const openAt = (i) => setOpenId(saleIdOf(shown[i]) || null);
 
-  if (meError) return <div className="sx"><div className="sx-body"><div className="sx-note bad">{meError}</div></div></div>;
-  if (!me) return <div className="sx"><div className="sx-empty">Opening the support desk...</div></div>;
+  // Inside Support Reports the desk's root (.sx) is already there.
+  const rootClass = embedded ? 'sx-embed' : 'sx';
+  if (meError) return <div className={rootClass}><div className="sx-body"><div className="sx-note bad">{meError}</div></div></div>;
+  if (!me) return <div className={rootClass}><div className="sx-empty">Opening the support desk...</div></div>;
 
-  const noClients = Array.isArray(me.clients) && me.clients.length === 0;
+  const noClients = !embedded && Array.isArray(me.clients) && me.clients.length === 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
 
   return (
-    <div className="sx">
-      <SupportColorStyle colors={me.colors} />
-      <div className="sx-tabstrip" role="tablist" aria-label="Support lists">
+    <div className={rootClass}>
+      {!embedded && <SupportColorStyle colors={me.colors} />}
+      {!embedded && <div className="sx-tabstrip" role="tablist" aria-label="Support lists">
         {VIEWS.map((v) => (
           <button key={v.key} type="button" role="tab" aria-selected={view === v.key} className="sx-tab" onClick={() => pickView(v.key)}>
             {v.key === 'cancelled' && <Search size={14} />}{v.label}
             {view === v.key && v.kind !== 'stats' && v.kind !== 'fm' && v.kind !== 'del' && v.kind !== 'tags' && <span className="sx-count">({total.toLocaleString()})</span>}
           </button>
         ))}
-      </div>
+      </div>}
 
       {noClients && (
         <div className="sx-body">
@@ -207,7 +217,7 @@ export default function SupportWorkspace() {
           actions={me.actions}
           noteKinds={me.note_kinds}
           cancelReasons={me.cancel_reasons}
-          mode="work"
+          mode={embedded ? 'view' : 'work'}
           position={!openSale && openIdx >= 0 ? { index: (page - 1) * PAGE + openIdx, total } : null}
           onPrev={!openSale && openIdx > 0 ? () => openAt(openIdx - 1) : null}
           onNext={!openSale && openIdx >= 0 && openIdx < shown.length - 1 ? () => openAt(openIdx + 1) : null}
@@ -220,7 +230,7 @@ export default function SupportWorkspace() {
       ) : kind === 'del' ? (
         <Delinquent me={me} canWork={me.can_work} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'tags' ? (
-        <TaggedClosers keep={tagKeep.current} onOpenSale={(id) => setOpenSale(id)} />
+        <TaggedClosers keep={tagKeep.current} everyone={embedded} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'stats' ? (
         <StatsView stats={stats} range={range} setRange={setRange} loading={loading} error={error} onRefresh={load} outcomes={me.outcomes} />
       ) : (
@@ -249,8 +259,8 @@ export default function SupportWorkspace() {
             <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 285px)' }}>
               {kind === 'policies'
                 ? <PolicyGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes}
-                    onCancel={me.can_cancel ? (r) => setCancelFor({ saleId: r.id, customer: r.customer_name, policy: r.policy_number || r.reference_no, saleDate: r.sale_date }) : null} />
-                : <CaseGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes} />}
+                    onCancel={me.can_cancel && !embedded ? (r) => setCancelFor({ saleId: r.id, customer: r.customer_name, policy: r.policy_number || r.reference_no, saleDate: r.sale_date }) : null} />
+                : <CaseGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes} showAgent={embedded} />}
             </div>
           </div>
 
@@ -373,13 +383,14 @@ export function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes
   );
 }
 
-function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes }) {
+function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, showAgent = false }) {
   const th = { sort, onSort };
   const now = Date.now();
   return (
     <table className="sx-grid">
       <thead>
         <tr>
+          {showAgent && <SortTh label="Agent" k="agent" {...th} title="Sort the rows on this page by support agent" />}
           <SortTh label="Customer" k="customer" {...th} />
           <SortTh label="Phone" k="phone" {...th} title="Sort the rows on this page by phone" />
           <SortTh label="Client" k="client" {...th} />
@@ -396,7 +407,7 @@ function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes }) {
       </thead>
       <tbody>
         {!loading && rows.length === 0 && (
-          <tr><td colSpan={12}><div className="sx-empty">
+          <tr><td colSpan={showAgent ? 13 : 12}><div className="sx-empty">
             {view === 'followups' ? 'No follow-ups scheduled. Pick a follow-up time when you log a call and it appears here.' : 'Nothing in this list.'}
           </div></td></tr>
         )}
@@ -409,6 +420,7 @@ function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes }) {
           const props = r.sale_id ? rowProps(onOpen, i, tone) : { className: tone };
           return (
             <tr key={r.id} {...props}>
+              {showAgent && <td className="nowrap">{r.agent_name}</td>}
               <td className="nowrap"><span className={r.sale_id ? 'sx-link' : ''}>{r.customer_name || r.sale?.customer_name || '(no name)'}</span></td>
               <td className="nowrap">{r.sale?.customer_phone}</td>
               <td className="nowrap">{r.client_name}</td>
@@ -459,6 +471,7 @@ function StatsView({ stats, range, setRange, loading, error, onRefresh, outcomes
             <div className="sx-stat"><b>{t.lost || 0}</b>Not saved</div>
             <div className="sx-stat"><b>{t.tags || 0}</b>Closers tagged</div>
             <div className="sx-stat"><b>{t.save_rate == null ? '-' : `${t.save_rate}%`}</b>Save rate</div>
+            <div className="sx-stat"><b>{t.follow_up_calls || 0}</b>Follow-up calls</div>
             <div className="sx-stat"><b>{t.fm_calls || 0}</b>First-monthly calls</div>
             <div className="sx-stat"><b>{t.fm_agreed || 0}</b>Agreed to pay</div>
             <div className="sx-stat"><b>{t.fm_closed || 0}</b>Monthly status set</div>

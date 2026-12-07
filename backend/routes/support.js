@@ -283,6 +283,9 @@ async function cancelReasons() {
 const NOTE_KINDS = [
   { key: 'comment',       label: 'Comment' },
   { key: 'policy_update', label: 'Policy update call' },
+  // A call the AGENT made to the customer to follow up (mig 366). Counted per
+  // policy on the First Monthly list.
+  { key: 'follow_up_call', label: 'Follow-up call' },
 ];
 const NOTE_LABEL = Object.fromEntries(NOTE_KINDS.map(k => [k.key, k.label]));
 
@@ -416,8 +419,15 @@ router.get('/cases', gate(async (req, res, access) => {
 
   let q = supabaseAdmin.from('retention_cases')
     .select('id, sale_id, agent_id, client_name, customer_name, reference_no, status, last_outcome, save_reason, lost_reason, saved_at, call_count, last_call_at, next_follow_up_at, created_at, updated_at', { count: 'exact' });
-  if (access.isAgent) q = q.eq('agent_id', req.user.id);
-  else if (req.query.agent_id && safeUuid(req.query.agent_id)) q = q.eq('agent_id', req.query.agent_id);
+  // An agent's desk is their own cases. The admin view (all=1, viewers only --
+  // an agent who is also the support manager asks for it from Support Reports)
+  // is every agent's, on the clients the desk works.
+  const everyone = access.isViewer && (!access.isAgent || req.query.all === '1');
+  if (!everyone) q = q.eq('agent_id', req.user.id);
+  else {
+    q = scopeSales(q, access);
+    if (req.query.agent_id && safeUuid(req.query.agent_id)) q = q.eq('agent_id', req.query.agent_id);
+  }
 
   let fallback;
   if (view === 'followups') {
@@ -609,7 +619,7 @@ router.post('/policies/:saleId/calls', gate(async (req, res, access) => {
 }));
 
 // ── POST /support/policies/:saleId/notes -- a comment or a policy-update call ─
-// { kind: comment | policy_update, note }. NOT a retention call: it opens no
+// { kind: comment | policy_update | follow_up_call, note }. NOT a retention call: it opens no
 // case and claims no customer, so an agent can record "rang to update the
 // miles" without that customer landing in In Progress. Never touches the sale.
 router.post('/policies/:saleId/notes', gate(async (req, res, access) => {
@@ -811,12 +821,14 @@ router.post('/policies/:saleId/tags', gate(async (req, res, access) => {
 // was the History of each policy, so an agent had to open every policy they
 // had tagged to find out which ones were answered.
 //   an agent  -> the tags THEY wrote;
-//   a viewer  -> every tag on the clients the desk works (same scope as lists).
+//   a viewer  -> every tag on the clients the desk works (same scope as lists);
+//                an agent who is also the manager asks for that with all=1.
 // status = open (waiting on the closer) | done (answered) | anything else = all.
 router.get('/tags/sent', gate(async (req, res, access) => {
   const status = ['open', 'done'].includes(req.query.status) ? req.query.status : null;
+  const everyone = access.isViewer && (!access.isAgent || req.query.all === '1');
   const scoped = (q) => {
-    if (!access.isViewer) return q.eq('tagged_by', req.user.id);
+    if (!everyone) return q.eq('tagged_by', req.user.id);
     if (access.clients === null) return q;
     if (!access.clients.length) return q.eq('id', '00000000-0000-0000-0000-000000000000');
     return q.in('client_name', access.clients);
@@ -833,7 +845,7 @@ router.get('/tags/sent', gate(async (req, res, access) => {
   const names = await namesOf(tags.flatMap(t => [t.tagged_user_id, t.tagged_by]));
   res.json({
     counts: { open: open.count || 0, done: done.count || 0 },
-    all_agents: access.isViewer,
+    all_agents: everyone,
     tags: tags.map(t => ({
       ...t,
       closer_name: names[t.tagged_user_id] || 'Closer',
@@ -960,14 +972,18 @@ router.get('/first-monthly', gate(async (req, res, access) => {
         .select('sale_id, kind, note, agent_id, created_at').in('sale_id', ids.slice(i, i + 200))
         .order('created_at', { ascending: false }).limit(2000);
       (ns || []).forEach(n => {
-        const cur = (noteBy[n.sale_id] = noteBy[n.sale_id] || { count: 0, last: null });
+        const cur = (noteBy[n.sale_id] = noteBy[n.sale_id] || { count: 0, last: null, follow_ups: 0, last_follow_up: null });
         cur.count++; if (!cur.last) cur.last = n;
+        // Follow-up calls the agents made to this customer (mig 366).
+        if (n.kind === 'follow_up_call') { cur.follow_ups++; if (!cur.last_follow_up) cur.last_follow_up = n; }
       });
     }
-    const noteNames = await namesOf(Object.values(noteBy).map(n => n.last?.agent_id));
+    const noteNames = await namesOf(Object.values(noteBy).flatMap(n => [n.last?.agent_id, n.last_follow_up?.agent_id]));
     rows.forEach(r => {
       const n = noteBy[r.id];
       r.notes = n ? { count: n.count, last: { ...n.last, kind_label: NOTE_LABEL[n.last.kind] || n.last.kind, agent_name: noteNames[n.last.agent_id] || null } } : null;
+      r.follow_up_calls = n?.follow_ups || 0;
+      r.last_follow_up = n?.last_follow_up ? { ...n.last_follow_up, agent_name: noteNames[n.last_follow_up.agent_id] || null } : null;
     });
   }
   // Who is behind, according to the client's latest Delinquent report.
@@ -1246,7 +1262,7 @@ router.get('/reports', gate(async (req, res, access) => {
   const blank = () => ({
     calls: 0, customers: 0, opened: 0, saved: 0, lost: 0, in_progress: 0, tags: 0,
     cancel_requests: 0, refunds: 0, guided: 0, fm_calls: 0, fm_agreed: 0, fm_closed: 0,
-    policy_updates: 0, comments: 0,
+    policy_updates: 0, comments: 0, follow_up_calls: 0,
   });
   const by = {};
   const row = (id) => (by[id] = by[id] || { ...blank(), _cust: new Set() });
@@ -1271,7 +1287,8 @@ router.get('/reports', gate(async (req, res, access) => {
     if (c.status === 'open') r.in_progress++;
   });
   tags.forEach(t => { row(t.tagged_by).tags++; });
-  notes.forEach(n => { if (n.agent_id) row(n.agent_id)[n.kind === 'policy_update' ? 'policy_updates' : 'comments']++; });
+  const NOTE_METRIC = { policy_update: 'policy_updates', follow_up_call: 'follow_up_calls' };
+  notes.forEach(n => { if (n.agent_id) row(n.agent_id)[NOTE_METRIC[n.kind] || 'comments']++; });
 
   const names = await namesOf(Object.keys(by));
   const agents = Object.entries(by).map(([id, r]) => {

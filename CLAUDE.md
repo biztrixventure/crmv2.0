@@ -1718,3 +1718,37 @@ policy, so an agent opened every policy they had tagged to see who had answered.
 - Refreshes itself on the `support_tag_done` notification (`useLiveRefresh`).
 - Tested 2026-12-04: 10 read-only in-process checks on the live DB (17 tags,
   5 open). NOT clicked through in a browser.
+
+### Support desk: follow-up calls, a filter on every header, the agents' lists for the admin (mig 366, applied 2026-12-08)
+- **A FOLLOW-UP CALL is a third `support_notes` kind** (`follow_up_call`; 366
+  only widens the kind CHECK). "Log Call" is a RETENTION call -- it opens a case
+  and claims the customer -- so a call the agent MADE to follow up had nowhere
+  to go. Same route (`POST /support/policies/:id/notes`), same dialog
+  (`NoteDialog.jsx`): no case, no claim, never touches the sale. Buttons:
+  **Follow-up Call** on the policy toolbar and **Log** in the First Monthly
+  "Follow-up calls" column.
+- **First Monthly "Follow-up calls" column** = how many of those a policy has
+  (`follow_up_calls` + `last_follow_up` on each `/first-monthly` row, counted in
+  the same pass that already read the policy's notes). They are NOT the
+  fu1..fuN boxes, which are the scheduled calls before the monthly date. Each
+  one is a line in the policy History (type "Follow-up Call") and counts in the
+  Agent Report / My Stats (`follow_up_calls`).
+- **Every First Monthly header filters** (`useColumnFilters` + `PickTh` in
+  `sxSort.jsx`). A getter may answer `[key, label]` (ISO day shown as a date;
+  a blank key with its own label, "No status yet"). The list offered in a column
+  is counted from the rows the OTHER filters leave. `PickTh` takes `options` as
+  a FUNCTION and calls it only while open, and shows a find box from 9 values.
+  Filters live in `fmKeep.filters` and clear on a tab change. Only First Monthly
+  has them: the policy / case lists are paged, so a header filter there would
+  filter one page.
+- **Support Reports shows the agents' lists**: In Progress, Follow-ups, Saved,
+  Not Saved, Tagged Closers (`DESK_TABS`). They ARE the desk's component --
+  `SupportWorkspace` with `fixedView` + `me` (no tab strip, no `.sx` root,
+  PolicyScreen in `view` mode, an Agent column). Client Policies already is
+  Cancelled + Active.
+- `GET /support/cases` and `/support/tags/sent`: `everyone = isViewer &&
+  (!isAgent || all=1)`. An agent who is also the support manager gets their own
+  rows on their desk and everyone's from Support Reports. A viewer's cases are
+  now client-scoped (`scopeSales`) like every other admin list.
+- Tested 2026-12-08: 17 in-process checks on the live DB (one follow-up note
+  written and removed). NOT clicked through in a browser.
