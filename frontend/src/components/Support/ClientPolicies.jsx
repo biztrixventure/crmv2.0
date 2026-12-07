@@ -12,8 +12,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Search, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 import client from '../../api/client';
-import { PolicyGrid, Legend } from './SupportWorkspace';
-import { SortTh, useClientSort } from './sxSort';
+import { PolicyGrid, Legend, policyFacetLabel } from './SupportWorkspace';
+import { SortTh, useClientSort, usePolicyFilters } from './sxSort';
 import { caseStatus, errText } from './supportFormat';
 
 const PAGE = 50;
@@ -35,6 +35,9 @@ export default function ClientPolicies({ me, onOpenSale }) {
   const [error, setError] = useState('');
   const reqId = useRef(0);
 
+  // Header filters on the policy grid: the server's, like the agents' lists.
+  const pf = usePolicyFilters(
+    () => ({ view, search: search || undefined, client: picked || undefined, clients_active: 'true' }), policyFacetLabel);
   const pageSort = sort?.key === 'retention';
   const serverSort = sort && !pageSort ? sort : null;
 
@@ -53,7 +56,7 @@ export default function ClientPolicies({ me, onOpenSale }) {
       const r = await client.get('support/policies', {
         params: {
           view, page, limit: PAGE, search: search || undefined,
-          client: picked || undefined, clients_active: 'true',
+          client: picked || undefined, clients_active: 'true', f: pf.param,
           ...(serverSort ? { sort: serverSort.key, dir: serverSort.dir } : {}),
         },
       });
@@ -65,8 +68,9 @@ export default function ClientPolicies({ me, onOpenSale }) {
     }
     // serverSort is derived from sort; its key + dir are the real inputs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, page, search, picked, serverSort?.key, serverSort?.dir]);
+  }, [view, page, search, picked, serverSort?.key, serverSort?.dir, pf.param]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { setPage(1); }, [pf.param]);
 
   const shown = useMemo(() => {
     if (!pageSort) return rows;
@@ -152,9 +156,15 @@ export default function ClientPolicies({ me, onOpenSale }) {
       </form>
 
       <div className="sx-body" style={{ paddingTop: 8 }}>
+        {pf.active.length > 0 && (
+          <div className="sx-note" style={{ marginBottom: 6 }}>
+            Filtered: {total.toLocaleString()} polic{total === 1 ? 'y' : 'ies'} match.{' '}
+            <button type="button" className="sx-link" onClick={pf.clear}>Clear all filters</button>
+          </div>
+        )}
         <Legend outcomes={me.outcomes} colors={me.colors} />
         <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 470px)', minHeight: 220 }}>
-          <PolicyGrid rows={shown} loading={loading} view={view} outcomes={me.outcomes}
+          <PolicyGrid rows={shown} loading={loading} view={view} outcomes={me.outcomes} filter={pf}
             onOpen={(i) => shown[i] && onOpenSale(shown[i].id)}
             sort={sort} onSort={(next) => { setSort(next); setPage(1); }} />
         </div>

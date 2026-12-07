@@ -10,10 +10,16 @@
 //   Tagged Closers  the closers I tagged and what each one answered
 //   My Stats     my own numbers for a date range
 //
-// Every column header sorts on click. These lists are paged, so the sort is
-// done by the SERVER (sorting only the 50 rows on screen would lie about the
-// order); the one exception is the Retention column of the policy lists, which
-// is not a column of the sale and so sorts the page that is showing.
+// Every column header FILTERS and sorts (click the column name).
+//   - Cancelled / Active are paged, so the SERVER filters and sorts them
+//     (usePolicyFilters -> f=, /support/policies/facets). Sorting only the 50
+//     rows on screen would lie about the order. The one exception is the
+//     Retention column's SORT, which is not a column of the sale and so sorts
+//     the page that is showing.
+//   - In Progress / Follow-ups / Saved / Not Saved are loaded WHOLE (an agent's
+//     own cases are few), so they filter and sort in the browser, every column
+//     included -- the phone and the monthly date come from the joined sale and
+//     the server could never have filtered on them.
 //
 // Rows are tinted by how the customer's LAST call ended (the outcome picked in
 // Log Call), so a list reads at a glance -- the legend above each grid says
@@ -37,9 +43,9 @@ import Delinquent from './Delinquent';
 import TaggedClosers from './TaggedClosers';
 import SupportColorStyle from './supportColors';
 import CancelPolicyDialog from './CancelPolicyDialog';
-import { SortTh, useClientSort } from './sxSort';
+import { SortTh, PickTh, useClientSort, useColumnFilters, usePolicyFilters, NONE } from './sxSort';
 import {
-  money, day, dateTime, saleStatus, caseStatus, vehicle, errText, outcomeOf, toneClass, caseRowTone, monthlyDate,
+  money, day, dateTime, saleStatus, caseStatus, vehicle, errText, outcomeOf, toneClass, caseRowTone, monthlyDate, etDay,
 } from './supportFormat';
 import './support.css';
 
@@ -58,18 +64,58 @@ const VIEWS = [
 const PAGE = 50;
 const LIVE_TYPES = ['support_followup_due', 'support_tag_done'];
 
-// Columns that are NOT a column of the table being paged (they come from the
-// joined case or sale), so the server cannot order by them: these sort the page
-// that is showing. Everything else is sorted by the server across all pages.
+// Sorting in the browser. Policies: only Retention (it comes from the joined
+// case, so the server cannot order by it -- it sorts the page that is showing).
+// Cases: every column, because the whole list is loaded.
+const mdOf = (r) => (r.sale?.monthly_date && r.sale.monthly_date !== '-' ? r.sale.monthly_date : '');
 const PAGE_SORT = {
   policies: { retention: (r) => (r.case ? caseStatus(r.case.status).label : '') },
   cases: {
-    phone: (r) => r.sale?.customer_phone || '',
     agent: (r) => r.agent_name || '',
-    monthly_date: (r) => (r.sale?.monthly_date && r.sale.monthly_date !== '-' ? r.sale.monthly_date : ''),
+    customer: (r) => r.customer_name || r.sale?.customer_name || '',
+    phone: (r) => r.sale?.customer_phone || '',
+    client: (r) => r.client_name || '',
+    policy: (r) => r.reference_no || '',
+    status: (r) => caseStatus(r.status).label,
+    outcome: (r) => r.last_outcome || '',
+    calls: (r) => r.call_count || 0,
+    last_call: (r) => r.last_call_at || '',
+    follow_up: (r) => r.next_follow_up_at || '',
+    updated: (r) => r.updated_at || '',
+    monthly_date: mdOf,
     policy_status: (r) => (r.sale ? saleStatus(r.sale.status).label : ''),
   },
 };
+// What each case column is FILTERED by ([key, label] where they differ).
+const dayCell = (v) => { const d = etDay(v); return [d, day(d)]; };
+const caseFilters = (outcomes) => ({
+  agent: (r) => r.agent_name,
+  customer: (r) => r.customer_name || r.sale?.customer_name,
+  phone: (r) => r.sale?.customer_phone,
+  client: (r) => r.client_name,
+  policy: (r) => r.reference_no,
+  status: (r) => caseStatus(r.status).label,
+  outcome: (r) => [r.last_outcome, outcomeOf(outcomes, r.last_outcome)?.label || r.last_outcome],
+  calls: (r) => [r.call_count || 0, String(r.call_count || 0)],
+  last_call: (r) => dayCell(r.last_call_at),
+  follow_up: (r) => (r.next_follow_up_at ? dayCell(r.next_follow_up_at) : ['', 'No follow-up']),
+  updated: (r) => dayCell(r.updated_at),
+  monthly_date: (r) => [mdOf(r), monthlyDate(mdOf(r))],
+  policy_status: (r) => (r.sale ? saleStatus(r.sale.status).label : 'Removed'),
+});
+// The wording of a value the server listed for a policy column (it sends keys).
+// Exported: Client Policies filters the same grid.
+export const policyFacetLabel = (k, key) => {
+  if (key === NONE) return k === 'retention' ? 'Not worked yet' : undefined;
+  if (k === 'effective' || k === 'cancelled') return day(key);
+  if (k === 'monthly_date') return monthlyDate(key) || key;
+  if (k === 'monthly') return money(key);
+  if (k === 'status') return key === 'active' ? 'Active' : 'Cancelled';
+  if (k === 'retention') return caseStatus(key).label || key;
+  return undefined;
+};
+const NO_ROWS = [];
+const CASE_PAGE = 200;                                // the server's ceiling for one request
 
 const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const monthStartIso = () => `${todayIso().slice(0, 8)}01`;
@@ -118,6 +164,10 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
   const kind = VIEWS.find((v) => v.key === view)?.kind;
   const pageSorter = sort ? PAGE_SORT[kind]?.[sort.key] : null;
   const serverSort = sort && !pageSorter ? sort : null;
+  // Header filters. Policies: the server's. Cases: the browser's, on the whole list.
+  const pf = usePolicyFilters(
+    () => ({ view, search: search || undefined, client: clientFilter || undefined }), policyFacetLabel);
+  const cf = useColumnFilters(kind === 'cases' ? rows : NO_ROWS, caseFilters(me?.outcomes));
 
   useEffect(() => {
     if (meProp) return;                                // Support Reports already asked
@@ -139,12 +189,20 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
         if (id === reqId.current) setStats(r.data);
       } else if (kind === 'policies') {
         const r = await client.get('support/policies', {
-          params: { view, page, limit: PAGE, search: search || undefined, client: clientFilter || undefined, ...sortParams },
+          params: { view, page, limit: PAGE, search: search || undefined, client: clientFilter || undefined, f: pf.param, ...sortParams },
         });
         if (id === reqId.current) { setRows(r.data.policies || []); setTotal(r.data.total || 0); }
       } else {
-        const r = await client.get('support/cases', { params: { view, page, limit: PAGE, all: embedded ? 1 : undefined, ...sortParams } });
-        if (id === reqId.current) { setRows(r.data.cases || []); setTotal(r.data.total || 0); }
+        // The whole list, not a page: it is filtered and sorted in the browser.
+        // The loop advances by the rows RECEIVED, never by the size asked for.
+        const all = [];
+        for (let p = 1; p <= 25; p++) {
+          const r = await client.get('support/cases', { params: { view, page: p, limit: CASE_PAGE, all: embedded ? 1 : undefined } });
+          const got = r.data.cases || [];
+          all.push(...got);
+          if (!got.length || got.length < (r.data.limit || CASE_PAGE) || all.length >= (r.data.total || 0)) break;
+        }
+        if (id === reqId.current) { setRows(all); setTotal(all.length); }
       }
     } catch (e) {
       if (id === reqId.current) { setRows([]); setTotal(0); setError(errText(e, 'Could not load the list.')); }
@@ -153,30 +211,33 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
     }
     // serverSort is derived from sort; its key + dir are the real inputs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me, kind, view, page, search, clientFilter, range.from, range.to, serverSort?.key, serverSort?.dir, embedded]);
+  }, [me, kind, view, page, search, clientFilter, range.from, range.to, serverSort?.key, serverSort?.dir, embedded, pf.param]);
 
   useEffect(() => { load(); }, [load]);
+  // A new filter starts on its first page.
+  useEffect(() => { setPage(1); }, [pf.param]);
   // A follow-up coming due, or a closer finishing a tag, arrives as a
   // notification: refresh the list that is showing (never a hidden tab, and
   // not while a policy is open on top of it -- that screen reloads itself).
   useLiveRefresh(LIVE_TYPES, load, { enabled: !openId && !openSale });
 
-  const pickView = (k) => { setView(k); setPage(1); setSort(null); setRows([]); setTotal(0); setOpenId(null); setOpenSale(null); };
+  const pickView = (k) => { pf.clear(); cf.clear(); setView(k); setPage(1); setSort(null); setRows([]); setTotal(0); setOpenId(null); setOpenSale(null); };
   const runSearch = (e) => { e.preventDefault(); setPage(1); setSearch(searchInput.trim()); };
   const changeSort = (next) => { setSort(next); setPage(1); };
 
   // Page-sorted columns (see PAGE_SORT). Blanks always sink to the bottom.
+  const base = kind === 'cases' ? cf.visible : rows;
   const shown = useMemo(() => {
-    if (!pageSorter) return rows;
+    if (!pageSorter) return base;
     const sign = sort.dir === 'desc' ? -1 : 1;
-    return [...rows].sort((a, b) => {
+    return [...base].sort((a, b) => {
       const x = pageSorter(a), y = pageSorter(b);
       if (!x && !y) return 0;
       if (!x) return 1;
       if (!y) return -1;
       return sign * String(x).localeCompare(String(y), undefined, { numeric: true });
     });
-  }, [rows, sort, pageSorter]);
+  }, [base, sort, pageSorter]);
 
   const saleIdOf = (r) => (kind === 'cases' ? r.sale_id : r.id);
   const openIdx = openId ? shown.findIndex((r) => saleIdOf(r) === openId) : -1;
@@ -189,7 +250,10 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
   if (!me) return <div className={rootClass}><div className="sx-empty">Opening the support desk...</div></div>;
 
   const noClients = !embedded && Array.isArray(me.clients) && me.clients.length === 0;
-  const pages = Math.max(1, Math.ceil(total / PAGE));
+  const whole = kind === 'cases';                       // loaded whole: no pages
+  const shownTotal = whole ? shown.length : total;
+  const pages = whole ? 1 : Math.max(1, Math.ceil(total / PAGE));
+  const filterOn = whole ? cf.active.length > 0 : pf.active.length > 0;
 
   return (
     <div className={rootClass}>
@@ -198,7 +262,7 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
         {VIEWS.map((v) => (
           <button key={v.key} type="button" role="tab" aria-selected={view === v.key} className="sx-tab" onClick={() => pickView(v.key)}>
             {v.key === 'cancelled' && <Search size={14} />}{v.label}
-            {view === v.key && v.kind !== 'stats' && v.kind !== 'fm' && v.kind !== 'del' && v.kind !== 'tags' && <span className="sx-count">({total.toLocaleString()})</span>}
+            {view === v.key && v.kind !== 'stats' && v.kind !== 'fm' && v.kind !== 'del' && v.kind !== 'tags' && <span className="sx-count">({shownTotal.toLocaleString()})</span>}
           </button>
         ))}
       </div>}
@@ -218,7 +282,7 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
           noteKinds={me.note_kinds}
           cancelReasons={me.cancel_reasons}
           mode={embedded ? 'view' : 'work'}
-          position={!openSale && openIdx >= 0 ? { index: (page - 1) * PAGE + openIdx, total } : null}
+          position={!openSale && openIdx >= 0 ? { index: (whole ? 0 : (page - 1) * PAGE) + openIdx, total: shownTotal } : null}
           onPrev={!openSale && openIdx > 0 ? () => openAt(openIdx - 1) : null}
           onNext={!openSale && openIdx >= 0 && openIdx < shown.length - 1 ? () => openAt(openIdx + 1) : null}
           onBack={() => { if (openSale) setOpenSale(null); else setOpenId(null); }}
@@ -255,27 +319,37 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
 
           <div className="sx-body" style={{ paddingTop: 8 }}>
             {error && <div className="sx-note bad">{error}</div>}
+            {filterOn && (
+              <div className="sx-note" style={{ marginBottom: 6 }}>
+                Filtered: {shownTotal.toLocaleString()} record{shownTotal === 1 ? '' : 's'} match.{' '}
+                <button type="button" className="sx-link" onClick={() => { pf.clear(); cf.clear(); }}>Clear all filters</button>
+              </div>
+            )}
             <Legend outcomes={me.outcomes} colors={me.colors} />
             <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 285px)' }}>
               {kind === 'policies'
-                ? <PolicyGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes}
+                ? <PolicyGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes} filter={pf}
                     onCancel={me.can_cancel && !embedded ? (r) => setCancelFor({ saleId: r.id, customer: r.customer_name, policy: r.policy_number || r.reference_no, saleDate: r.sale_date }) : null} />
-                : <CaseGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes} showAgent={embedded} />}
+                : <CaseGrid rows={shown} loading={loading} view={view} onOpen={openAt} sort={sort} onSort={changeSort} outcomes={me.outcomes} showAgent={embedded} filter={cf} />}
             </div>
           </div>
 
           <div className="sx-statusbar">
-            <span>{loading ? 'Loading...' : `${total.toLocaleString()} record${total === 1 ? '' : 's'}`}</span>
+            <span>{loading ? 'Loading...' : `${shownTotal.toLocaleString()} record${shownTotal === 1 ? '' : 's'}`}</span>
             {sort && (
               <span>
-                {pageSorter ? 'Sorted within this page.' : 'Sorted across all pages.'}{' '}
+                {whole ? '' : pageSorter ? 'Sorted within this page. ' : 'Sorted across all pages. '}
                 <button type="button" className="sx-link" onClick={() => changeSort(null)}>Reset order</button>
               </span>
             )}
             <span className="sx-spacer" />
-            <button type="button" className="sx-tool" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)} aria-label="Previous page"><ChevronLeft size={15} /></button>
-            <span>Page {page} of {pages}</span>
-            <button type="button" className="sx-tool" disabled={page >= pages || loading} onClick={() => setPage((p) => p + 1)} aria-label="Next page"><ChevronRight size={15} /></button>
+            {!whole && (
+              <>
+                <button type="button" className="sx-tool" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)} aria-label="Previous page"><ChevronLeft size={15} /></button>
+                <span>Page {page} of {pages}</span>
+                <button type="button" className="sx-tool" disabled={page >= pages || loading} onClick={() => setPage((p) => p + 1)} aria-label="Next page"><ChevronRight size={15} /></button>
+              </>
+            )}
             <button type="button" className="sx-tool" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
           </div>
         </>
@@ -315,30 +389,34 @@ const rowProps = (onOpen, i, extra = '') => ({
 // dropdown, and picking Cancelled asks for the date and reason. The row then
 // leaves the Active tab for the Cancelled one, because the policy really is
 // cancelled (see POST /support/policies/:id/cancel).
-export function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, onCancel = null }) {
+// filter (usePolicyFilters): every header then filters as well as sorts.
+export function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, onCancel = null, filter = null }) {
   const th = { sort, onSort };
+  const H = (label, k, extra = {}) => (filter
+    ? <PickTh key={k} label={label} k={k} {...th} {...filter.pick(k)} {...extra} />
+    : <SortTh key={k} label={label} k={k} {...th} {...extra} />);
   return (
     <table className="sx-grid">
       <thead>
         <tr>
-          <SortTh label="Customer" k="customer" {...th} />
-          <SortTh label="Phone" k="phone" {...th} />
-          <SortTh label="Client" k="client" {...th} />
-          <SortTh label="Vehicle" k="vehicle" {...th} />
-          <SortTh label="Coverage" k="coverage" {...th} />
-          <SortTh label="Effective" k="effective" {...th} />
-          {view !== 'active' && <SortTh label="Cancelled" k="cancelled" {...th} />}
-          <SortTh label="Monthly" k="monthly" num {...th} />
-          <SortTh label="Monthly Date" k="monthly_date" {...th} title="Sort by the monthly payment date" />
-          <SortTh label="Policy Number" k="policy" {...th} />
-          <SortTh label="Status" k="status" {...th} />
-          <SortTh label="Retention" k="retention" {...th} title="Sort the rows on this page by retention status" />
+          {H('Customer', 'customer')}
+          {H('Phone', 'phone')}
+          {H('Client', 'client')}
+          {H('Vehicle', 'vehicle', { title: 'Filter by make, or sort by vehicle' })}
+          {H('Coverage', 'coverage')}
+          {H('Effective', 'effective')}
+          {view !== 'active' && H('Cancelled', 'cancelled')}
+          {H('Monthly', 'monthly', { num: true })}
+          {H('Monthly Date', 'monthly_date')}
+          {H('Policy Number', 'policy')}
+          {H('Status', 'status')}
+          {H('Retention', 'retention', { title: 'Filter by retention status. Sorting it sorts the rows on this page.' })}
         </tr>
       </thead>
       <tbody>
         {!loading && rows.length === 0 && (
           <tr><td colSpan={12}><div className="sx-empty">
-            {view === 'active' ? 'No active policies match.' : 'No cancelled policies match.'}
+            {view === 'active' ? 'No active policies match.' : view === 'all' ? 'No policies match.' : 'No cancelled policies match.'}
           </div></td></tr>
         )}
         {rows.map((r, i) => {
@@ -383,32 +461,33 @@ export function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes
   );
 }
 
-function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, showAgent = false }) {
+function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, showAgent = false, filter }) {
   const th = { sort, onSort };
+  const H = (label, k, extra = {}) => <PickTh key={k} label={label} k={k} {...th} {...filter.pick(k)} {...extra} />;
   const now = Date.now();
   return (
     <table className="sx-grid">
       <thead>
         <tr>
-          {showAgent && <SortTh label="Agent" k="agent" {...th} title="Sort the rows on this page by support agent" />}
-          <SortTh label="Customer" k="customer" {...th} />
-          <SortTh label="Phone" k="phone" {...th} title="Sort the rows on this page by phone" />
-          <SortTh label="Client" k="client" {...th} />
-          <SortTh label="Policy Number" k="policy" {...th} />
-          <SortTh label="Status" k="status" {...th} />
-          <SortTh label="Last Outcome" k="outcome" {...th} />
-          <SortTh label="Calls" k="calls" num {...th} />
-          <SortTh label="Last Call" k="last_call" {...th} />
-          <SortTh label="Follow up on" k="follow_up" {...th} />
-          <SortTh label="Updated" k="updated" {...th} />
-          <SortTh label="Monthly Date" k="monthly_date" {...th} title="Sort the rows on this page by monthly payment date" />
-          <SortTh label="Policy" k="policy_status" {...th} title="Sort the rows on this page by policy status" />
+          {showAgent && H('Agent', 'agent')}
+          {H('Customer', 'customer')}
+          {H('Phone', 'phone')}
+          {H('Client', 'client')}
+          {H('Policy Number', 'policy')}
+          {H('Status', 'status')}
+          {H('Last Outcome', 'outcome')}
+          {H('Calls', 'calls', { num: true })}
+          {H('Last Call', 'last_call')}
+          {H('Follow up on', 'follow_up')}
+          {H('Updated', 'updated')}
+          {H('Monthly Date', 'monthly_date')}
+          {H('Policy', 'policy_status')}
         </tr>
       </thead>
       <tbody>
         {!loading && rows.length === 0 && (
           <tr><td colSpan={showAgent ? 13 : 12}><div className="sx-empty">
-            {view === 'followups' ? 'No follow-ups scheduled. Pick a follow-up time when you log a call and it appears here.' : 'Nothing in this list.'}
+            {filter.active.length ? 'Nothing matches the filters.' : view === 'followups' ? 'No follow-ups scheduled. Pick a follow-up time when you log a call and it appears here.' : 'Nothing in this list.'}
           </div></td></tr>
         )}
         {rows.map((r, i) => {
@@ -444,7 +523,11 @@ function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, showAge
 function StatsView({ stats, range, setRange, loading, error, onRefresh, outcomes }) {
   const t = stats?.totals || {};
   const mine = stats?.agents?.[0];
-  const log = useClientSort(stats?.calls || [], {
+  const logCols = useColumnFilters(stats?.calls || NO_ROWS, {
+    when: (r) => dayCell(r.called_at), customer: (r) => r.customer_name, client: (r) => r.client_name,
+    outcome: (r) => r.outcome_label, notes: (r) => [r.notes ? 'yes' : '', r.notes ? 'Has a note' : 'No note'],
+  });
+  const log = useClientSort(logCols.visible, {
     when: (r) => r.called_at, customer: (r) => r.customer_name, client: (r) => r.client_name,
     outcome: (r) => r.outcome_label, notes: (r) => r.notes,
   });
@@ -481,11 +564,12 @@ function StatsView({ stats, range, setRange, loading, error, onRefresh, outcomes
           <div className="sx-gridwrap" style={{ maxHeight: '55vh' }}>
             <table className="sx-grid">
               <thead><tr>
-                <SortTh label="Date / Time (ET)" k="when" {...th} /><SortTh label="Customer" k="customer" {...th} />
-                <SortTh label="Client" k="client" {...th} /><SortTh label="Outcome" k="outcome" {...th} /><SortTh label="What happened" k="notes" {...th} />
+                {[['when', 'Date / Time (ET)'], ['customer', 'Customer'], ['client', 'Client'], ['outcome', 'Outcome'], ['notes', 'What happened']].map(([k, label]) => (
+                  <PickTh key={k} label={label} k={k} {...th} {...logCols.pick(k)} />
+                ))}
               </tr></thead>
               <tbody>
-                {(stats.calls || []).length === 0 && <tr><td colSpan={5}><div className="sx-empty">No calls in this date range.</div></td></tr>}
+                {log.sorted.length === 0 && <tr><td colSpan={5}><div className="sx-empty">{logCols.active.length ? 'No call matches the filters.' : 'No calls in this date range.'}</div></td></tr>}
                 {log.sorted.map((c) => (
                   <tr key={c.id} className={toneClass(outcomes, c.outcome)}>
                     <td className="nowrap">{dateTime(c.called_at)}</td>

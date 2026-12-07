@@ -33,8 +33,8 @@ import SupportWorkspace from './SupportWorkspace';
 import FollowUpSetup from './FollowUpSetup';
 import SupportColorStyle from './supportColors';
 import SupportColorsEditor from './SupportColorsEditor';
-import { SortTh, useClientSort } from './sxSort';
-import { dateTime, caseStatus, errText, toneClass } from './supportFormat';
+import { SortTh, PickTh, useClientSort, useColumnFilters } from './sxSort';
+import { dateTime, day, etDay, caseStatus, errText, toneClass } from './supportFormat';
 import './support.css';
 
 const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
@@ -79,6 +79,12 @@ const downloadCsv = async (name, header, rows, filters) => {
 };
 
 const yn = (v) => (v ? 'Yes' : 'No');
+const NO_ROWS = [];
+const CALL_COLS = [
+  ['when', 'Date / Time (ET)'], ['agent', 'Agent'], ['customer', 'Customer'], ['client', 'Client'], ['policy', 'Policy #'],
+  ['notes', 'Inquiry'], ['cancel', 'Cancel request'], ['refund', 'Refund'], ['action', 'Action taken'],
+  ['escalated', 'Escalated to closer'], ['outcome', 'Outcome'], ['status', 'Case'],
+];
 
 const AGENT_COLS = [
   ['name', 'Agent', false], ['calls', 'Calls', true], ['customers', 'Customers', true], ['opened', 'Started', true],
@@ -143,7 +149,15 @@ export default function SupportReports() {
 
   const agentRows = useClientSort(report?.agents || [], Object.fromEntries(AGENT_COLS.map(([k]) => [k, (r) => r[k]])));
   const outcomeRows = useClientSort(report?.outcomes || [], { label: (r) => r.label, count: (r) => r.count });
-  const callRows = useClientSort(report?.calls || [], {
+  const callCols = useColumnFilters(report?.calls || NO_ROWS, {
+    when: (r) => { const d = etDay(r.called_at); return [d, day(d)]; },
+    agent: (r) => r.agent_name, customer: (r) => r.customer_name, client: (r) => r.client_name,
+    policy: (r) => r.reference_no, notes: (r) => [r.notes ? 'yes' : '', r.notes ? 'Has a note' : 'No note'],
+    cancel: (r) => yn(r.cancel_request), refund: (r) => yn(r.refund_processed),
+    action: (r) => [r.action_label, r.action_label || 'None'], escalated: (r) => yn(r.escalated),
+    outcome: (r) => r.outcome_label, status: (r) => caseStatus(r.case_status).label,
+  });
+  const callRows = useClientSort(callCols.visible, {
     when: (r) => r.called_at, agent: (r) => r.agent_name, customer: (r) => r.customer_name, client: (r) => r.client_name,
     outcome: (r) => r.outcome_label, notes: (r) => r.notes, status: (r) => caseStatus(r.case_status).label,
     policy: (r) => r.reference_no, cancel: (r) => yn(r.cancel_request), refund: (r) => yn(r.refund_processed),
@@ -279,7 +293,8 @@ export default function SupportReports() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
                       <span className="sx-hint">
                         {report.calls_total.toLocaleString()} call{report.calls_total === 1 ? '' : 's'}
-                        {report.calls_total > report.calls.length ? `, newest ${report.calls.length} shown` : ''}. Click a row to open the policy.
+                        {report.calls_total > report.calls.length ? `, newest ${report.calls.length} shown` : ''}. Click a row to open the policy. Click a column name to filter or sort.
+                        {callCols.active.length > 0 && <> {callRows.sorted.length} match. <button type="button" className="sx-link" onClick={callCols.clear}>Clear all filters</button></>}
                       </span>
                       <span className="sx-spacer" />
                       <button type="button" className="sx-btn" disabled={!report.calls.length}
@@ -292,21 +307,12 @@ export default function SupportReports() {
                     <div className="sx-gridwrap" style={{ maxHeight: '62vh' }}>
                       <table className="sx-grid">
                         <thead><tr>
-                          <SortTh label="Date / Time (ET)" k="when" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Agent" k="agent" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Customer" k="customer" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Client" k="client" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Policy #" k="policy" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Inquiry" k="notes" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Cancel request" k="cancel" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Refund" k="refund" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Action taken" k="action" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Escalated to closer" k="escalated" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Outcome" k="outcome" sort={callRows.sort} onSort={callRows.setSort} />
-                          <SortTh label="Case" k="status" sort={callRows.sort} onSort={callRows.setSort} />
+                          {CALL_COLS.map(([k, label]) => (
+                            <PickTh key={k} label={label} k={k} sort={callRows.sort} onSort={callRows.setSort} {...callCols.pick(k)} />
+                          ))}
                         </tr></thead>
                         <tbody>
-                          {report.calls.length === 0 && <tr><td colSpan={12}><div className="sx-empty">No calls in this date range.</div></td></tr>}
+                          {callRows.sorted.length === 0 && <tr><td colSpan={12}><div className="sx-empty">{callCols.active.length ? 'No call matches the filters.' : 'No calls in this date range.'}</div></td></tr>}
                           {callRows.sorted.map((c) => {
                             const cs = caseStatus(c.case_status);
                             const tone = toneClass(me.outcomes, c.outcome);

@@ -16,10 +16,17 @@
 import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Download } from 'lucide-react';
 import client from '../../api/client';
-import { SortTh, useClientSort } from './sxSort';
+import { PickTh, useClientSort, useColumnFilters } from './sxSort';
 import { day, dateTime, money, errText } from './supportFormat';
 import { fmTone } from './fmTone';
 import StepDialog from './StepDialog';
+
+const NO_ROWS = [];
+const COLS = [
+  ['policy', 'Policy #'], ['customer', 'Customer'], ['phone', 'CLI'], ['client', 'Client'], ['days', 'Days late'],
+  ['next_due', 'Next due'], ['due', 'Due now'], ['total', 'Total due'], ['made', 'Paid'], ['method', 'Method'],
+  ['reason', 'Decline message'], ['admin', 'Administrator'], ['status', '1st Monthly Status'], ['from', 'From'],
+];
 
 export default function Delinquent({ me, canWork = false, onOpenSale, onExport }) {
   const [edit, setEdit] = useState(null);
@@ -37,7 +44,19 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const rows = useClientSort(data?.rows || [], {
+  const nameOf = (r) => r.sale?.customer_name || r.customer_name;
+  const cols = useColumnFilters(data?.rows || NO_ROWS, {
+    policy: (r) => r.policy_number, customer: nameOf, phone: (r) => r.sale?.customer_phone, client: (r) => r.sale?.client_name,
+    days: (r) => (r.days_delinquent != null ? [r.days_delinquent, String(r.days_delinquent)] : ''),
+    next_due: (r) => [r.next_due_date, day(r.next_due_date)],
+    due: (r) => (r.due_amount != null && r.due_amount !== '' ? [Number(r.due_amount), money(r.due_amount)] : ''),
+    total: (r) => (r.total_due != null && r.total_due !== '' ? [Number(r.total_due), money(r.total_due)] : ''),
+    made: (r) => (r.payments_made != null ? [r.payments_made, String(r.payments_made)] : ''),
+    method: (r) => r.payment_method, reason: (r) => r.decline_message, admin: (r) => r.administrator,
+    status: (r) => [r.final?.result, r.final?.result_label || 'No status yet'],
+    from: (r) => (r.from === 'status' ? 'status' : 'report'),
+  });
+  const rows = useClientSort(cols.visible, {
     policy: (r) => r.policy_number, customer: (r) => r.sale?.customer_name || r.customer_name,
     phone: (r) => r.sale?.customer_phone, client: (r) => r.sale?.client_name,
     days: (r) => r.days_delinquent, next_due: (r) => r.next_due_date, due: (r) => Number(r.due_amount) || 0,
@@ -71,29 +90,22 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
           These customers are behind on their payment: everyone on the client&apos;s latest Delinquent report, plus every policy whose
           1st Monthly Status is a decline (marked <b>status</b>).{canWork ? ' Click a status to change it; Approved takes a status row off this list.' : ''}
         </div>
+        {cols.active.length > 0 && (
+          <div className="sx-note" style={{ marginBottom: 6 }}>
+            Filtered by {cols.active.map((k) => COLS.find(([c]) => c === k)?.[1] || k).join(', ')}: {cols.visible.length} of {(data?.rows || []).length}.{' '}
+            <button type="button" className="sx-link" onClick={cols.clear}>Clear all filters</button>
+          </div>
+        )}
         <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 300px)' }}>
           <table className="sx-grid">
             <thead>
               <tr>
-                <SortTh label="Policy #" k="policy" {...th} />
-                <SortTh label="Customer" k="customer" {...th} />
-                <SortTh label="CLI" k="phone" {...th} />
-                <SortTh label="Client" k="client" {...th} />
-                <SortTh label="Days late" k="days" {...th} />
-                <SortTh label="Next due" k="next_due" {...th} />
-                <SortTh label="Due now" k="due" {...th} />
-                <SortTh label="Total due" k="total" {...th} />
-                <SortTh label="Paid" k="made" {...th} title="Payments made" />
-                <SortTh label="Method" k="method" {...th} />
-                <SortTh label="Decline message" k="reason" {...th} />
-                <SortTh label="Administrator" k="admin" {...th} />
-                <SortTh label="1st Monthly Status" k="status" {...th} />
-                <SortTh label="From" k="from" {...th} title="Why the customer is on this list" />
+                {COLS.map(([k, label]) => <PickTh key={k} label={label} k={k} {...th} {...cols.pick(k)} />)}
               </tr>
             </thead>
             <tbody>
               {!loading && rows.sorted.length === 0 && (
-                <tr><td colSpan={14}><div className="sx-empty">Nobody is on the delinquent list.</div></td></tr>
+                <tr><td colSpan={14}><div className="sx-empty">{cols.active.length ? 'Nobody on the list matches the filters.' : 'Nobody is on the delinquent list.'}</div></td></tr>
               )}
               {rows.sorted.map((r) => (
                 <tr key={`${r.from}-${r.sale_id || r.policy_number}`}>

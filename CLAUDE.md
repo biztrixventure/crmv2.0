@@ -1752,3 +1752,39 @@ policy, so an agent opened every policy they had tagged to see who had answered.
   now client-scoped (`scopeSales`) like every other admin list.
 - Tested 2026-12-08: 17 in-process checks on the live DB (one follow-up note
   written and removed). NOT clicked through in a browser.
+
+### Support desk: header filters on every list (2026-12-08)
+No migration. Every column name on the desk now filters as well as sorts.
+- **A list loaded WHOLE filters in the browser** (`useColumnFilters`): First
+  Monthly, Delinquent, Tagged Closers, the My Stats call log, Support &
+  Retention, and the four CASE lists. In Progress / Follow-ups / Saved / Not
+  Saved are no longer paged: `SupportWorkspace` drains `GET /support/cases`
+  (200 a request, advancing by the rows RECEIVED) and sorts in the browser, so
+  the columns that come from the joined sale (phone, monthly date, policy
+  status) filter too -- the server could never have filtered on them.
+- **A PAGED list is filtered by the SERVER**: Cancelled / Active / Client
+  Policies. The screen sends `f={"<column key>":"<value>"}` and asks
+  `GET /support/policies/facets?column=<key>` for a column's values.
+  `policyQuery()` builds the query for BOTH, so the values offered and the rows
+  returned cannot disagree; a facet is counted from the rows the OTHER filters
+  leave. `POLICY_FILTER` maps a column KEY to what it reads (never a column
+  name from the client; an unknown key is ignored). `'__none'` = blank.
+  Vehicle filters by MAKE, case-folded. Policy Number = `policy_number`, else
+  `reference_no`, as the grid prints it. A column lists at most 400 values
+  (`FACET_MAX`) and says so -- names and phones are what the Search box is for.
+- **Retention** is not a sale column: `retentionMap()` reads the callers'
+  cases and the filter becomes `id IN (...)`. More than 300 ids answers 400
+  pointing at the In Progress / Saved / Not Saved tabs.
+- **`applyPolicyFilter` is NOT async and must not become so.** A supabase query
+  is a thenable: returning one from an async function, or awaiting it, RUNS it
+  and hands back rows instead of the query (`x.order is not a function`). The
+  retention map is read by the caller first. `policyQuery` returns `{ q }` for
+  the same reason.
+- Frontend: `PickTh` takes `loadOptions` (async, asked each time the list
+  opens) + `valueLabel`; `usePolicyFilters(baseParams, labelOf)` holds the
+  picks. The server sends keys; `policyFacetLabel` words them.
+- Not filtered: the Agent Report table, "How calls ended" and the client table
+  in Client Policies (summaries, sort only).
+- Tested 2026-12-08, read-only on the live DB: for every column of all three
+  views the values' counts add up to the list total and picking a value returns
+  exactly its count (43 checks). NOT clicked through in a browser.

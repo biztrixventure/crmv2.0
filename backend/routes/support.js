@@ -360,19 +360,103 @@ router.get('/closers', gate(async (req, res) => {
   res.json({ closers: (await taggableClosers()).map(({ user_id, name, company }) => ({ user_id, name, company })) });
 }));
 
-// ── GET /support/policies -- the work list ──────────────────────────────────
-// view = cancelled | active | all.  search = phone digits, or name / reference
-// / policy number / VIN.  sort = a POLICY_SORT key, dir = asc | desc.
-router.get('/policies', gate(async (req, res, access) => {
+// ── header filters on the policy lists ──────────────────────────────────────
+// The Cancelled / Active lists are PAGED, so a header filter cannot be done in
+// the browser (it would filter the 50 rows on screen). The screen sends
+// f = {"<column key>": "<value>"} and asks /policies/facets for the values a
+// column holds. One builder (policyQuery) feeds both, so the list offered and
+// the rows returned can never disagree. A key is a column KEY, never a column
+// name; an unknown key is ignored.
+const NONE = '__none';                                  // "this column is blank"
+const orQuote = (v) => `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+const likeExact = (v) => String(v).replace(/[\\%_]/g, (m) => `\\${m}`);
+// col = the one column the filter reads. text: a blank is NULL or ''.
+// fold: compared without case (car makes are typed "Ford" and "FORD").
+const POLICY_FILTER = {
+  customer: { col: 'customer_name', text: true },
+  phone: { col: 'customer_phone', text: true },
+  client: { col: 'client_name', text: true },
+  vehicle: { col: 'car_make', text: true, fold: true },   // by make
+  coverage: { col: 'plan', text: true },
+  effective: { col: 'sale_date' },
+  cancelled: { col: 'cancellation_date' },
+  monthly: { col: 'monthly_payment' },
+  monthly_date: { col: 'form_data->>Monthly_Date', alias: 'fv', text: true },
+  // The three below are not one column.
+  policy: { select: 'policy_number, reference_no', value: (r) => r.policy_number || r.reference_no },
+  status: { select: 'status', value: (r) => (r.status === 'closed_won' ? 'active' : 'cancelled') },
+  retention: { select: 'id' },                          // from the customer's retention case
+};
+const FACET_MAX = 400;                                  // values listed for one column
+const RETENTION_MAX = 300;                              // sale ids one retention filter may carry
+
+const readFilters = (raw) => {
+  let obj = raw;
+  if (typeof raw === 'string') { try { obj = JSON.parse(raw); } catch (_) { obj = null; } }
+  const out = {};
+  if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+    Object.keys(obj).forEach(k => {
+      const v = obj[k];
+      if (POLICY_FILTER[k] && (typeof v === 'string' || typeof v === 'number') && String(v) !== '') out[k] = String(v).slice(0, 300);
+    });
+  }
+  return out;
+};
+
+// sale id -> the status of its retention case (a live one wins), for the
+// clients this caller may see.
+async function retentionMap(access) {
+  const by = {};
+  for (let p = 0; p < 20; p++) {
+    const { data, error } = await scopeSales(
+      supabaseAdmin.from('retention_cases').select('sale_id, status, created_at'), access)
+      .not('sale_id', 'is', null).order('created_at', { ascending: true }).order('id', { ascending: true })
+      .range(p * 1000, p * 1000 + 999);
+    if (error) throw new Error(error.message);
+    (data || []).forEach(c => {
+      const cur = by[c.sale_id];
+      if (!cur || LIVE_CASE.includes(c.status) || !LIVE_CASE.includes(cur)) by[c.sale_id] = c.status;
+    });
+    if (!data || data.length < 1000) break;
+  }
+  return by;
+}
+
+// NOT async, and it must stay that way: a supabase query is a thenable, so
+// returning one from an async function (or awaiting it) RUNS it and hands back
+// the rows instead of the query. caseBy = retentionMap(), read by the caller.
+function applyPolicyFilter(q, key, v, caseBy) {
+  const def = POLICY_FILTER[key];
+  if (key === 'status') return v === 'active' ? q.eq('status', 'closed_won') : q.in('status', CANCELLED);
+  if (key === 'policy') {
+    if (v === NONE) return q.or('policy_number.is.null,policy_number.eq.').or('reference_no.is.null,reference_no.eq.');
+    const x = orQuote(v);
+    return q.or(`policy_number.eq.${x},and(or(policy_number.is.null,policy_number.eq.""),reference_no.eq.${x})`);
+  }
+  if (key === 'retention') {
+    const by = caseBy || {};
+    const ids = Object.keys(by).filter(id => v === NONE || by[id] === v);
+    if (ids.length > RETENTION_MAX) {
+      const e = new Error('Too many customers to filter by retention here. Open the In Progress, Saved or Not Saved tab instead.');
+      e.status = 400; throw e;
+    }
+    if (v === NONE) return ids.length ? q.not('id', 'in', `(${ids.join(',')})`) : q;
+    return ids.length ? q.in('id', ids) : q.eq('id', '00000000-0000-0000-0000-000000000000');
+  }
+  if (v === NONE) return def.text ? q.or(`${def.col}.is.null,${def.col}.eq.`) : q.is(def.col, null);
+  return def.fold ? q.ilike(def.col, likeExact(v)) : q.eq(def.col, v);
+}
+
+// The policy list's query, without its order and its page. skip = a filter key
+// to leave out (the column whose values are being listed).
+async function policyQuery(req, access, select, { count = false, skip = null } = {}) {
   const view   = ['cancelled', 'active', 'all'].includes(req.query.view) ? req.query.view : 'cancelled';
-  const page   = Math.max(parseInt(req.query.page, 10) || 1, 1);
-  const limit  = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
   const search = String(req.query.search || '').trim();
   const client = String(req.query.client || '').trim();
 
   // Un-charged post-dates are reminders, not policies -- never on this desk.
   let q = excludePostDate(scopeSales(
-    supabaseAdmin.from('sales').select(SALE_LIST_COLS, { count: 'exact' }), access));
+    supabaseAdmin.from('sales').select(select, count ? { count: 'exact' } : undefined), access));
   if (client) q = q.eq('client_name', client);
   // clients_active=true: only the clients a support agent is set to work. It
   // is ANDed with the caller's own scope, so it can narrow a list, never widen.
@@ -391,8 +475,26 @@ router.get('/policies', gate(async (req, res, access) => {
       ? q.or(`customer_phone.ilike.%${digits}%,customer_phone_2.ilike.%${digits}%`)
       : q.or(`customer_name.ilike.%${s}%,reference_no.ilike.%${s}%,policy_number.ilike.%${s}%,car_vin.ilike.%${s}%`);
   }
+  const filters = readFilters(req.query.f);
+  const keys = Object.keys(filters).filter(k => k !== skip);
+  const caseBy = keys.includes('retention') ? await retentionMap(access) : null;
+  keys.forEach(k => { q = applyPolicyFilter(q, k, filters[k], caseBy); });
+  return { q, view };
+}
 
-  q = applySort(q, POLICY_SORT, String(req.query.sort || ''), String(req.query.dir || ''), (x) => (view === 'active'
+// ── GET /support/policies -- the work list ──────────────────────────────────
+// view = cancelled | active | all.  search = phone digits, or name / reference
+// / policy number / VIN.  sort = a POLICY_SORT key, dir = asc | desc.
+// f = header filters (see POLICY_FILTER).
+router.get('/policies', gate(async (req, res, access) => {
+  const page   = Math.max(parseInt(req.query.page, 10) || 1, 1);
+  const limit  = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+  let built;
+  try { built = await policyQuery(req, access, SALE_LIST_COLS, { count: true }); }
+  catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  const { view } = built;
+
+  const q = applySort(built.q, POLICY_SORT, String(req.query.sort || ''), String(req.query.dir || ''), (x) => (view === 'active'
     ? x.order('sale_date', { ascending: false, nullsFirst: false }).order('id', { ascending: true })
     : x.order('cancellation_date', { ascending: false, nullsFirst: false }).order('sale_date', { ascending: false }).order('id', { ascending: true })));
   const { data, error, count } = await q.range((page - 1) * limit, page * limit - 1);
@@ -408,6 +510,38 @@ router.get('/policies', gate(async (req, res, access) => {
       return { ...r, case: c ? { ...c, agent_name: names[c.agent_id] || null, mine: c.agent_id === req.user.id } : null };
     }),
   });
+}));
+
+// ── GET /support/policies/facets?column=<key> -- the values in one column ───
+// Same parameters as the list. Counted from the rows the OTHER filters leave,
+// so picking in one column never offers a value the rest has already removed.
+// Answers { options: [{ key, count }], more } -- the screen words the labels.
+router.get('/policies/facets', gate(async (req, res, access) => {
+  const column = String(req.query.column || '');
+  const def = POLICY_FILTER[column];
+  if (!def) return res.status(400).json({ error: 'Unknown column' });
+  const select = def.select || (def.alias ? `${def.alias}:${def.col}` : def.col);
+  const field = def.alias || def.col;
+  let caseBy = null;
+  const counts = new Map();
+  try {
+    if (column === 'retention') caseBy = await retentionMap(access);
+    for (let p = 0; p < 30; p++) {
+      const { q } = await policyQuery(req, access, select, { skip: column });
+      const { data, error } = await q.order('id', { ascending: true }).range(p * 1000, p * 1000 + 999);
+      if (error) throw new Error(error.message);
+      (data || []).forEach(r => {
+        let v = column === 'retention' ? caseBy[r.id] : def.value ? def.value(r) : r[field];
+        v = v === null || v === undefined || v === '' ? NONE : String(v);
+        if (def.fold && v !== NONE) v = v.toUpperCase();
+        counts.set(v, (counts.get(v) || 0) + 1);
+      });
+      if (!data || data.length < 1000) break;
+    }
+  } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  const all = [...counts.entries()].map(([key, count]) => ({ key, count }))
+    .sort((a, b) => (a.key === NONE ? 1 : b.key === NONE ? -1 : a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: 'base' })));
+  res.json({ column, options: all.slice(0, FACET_MAX), more: all.length > FACET_MAX, total_values: all.length });
 }));
 
 // ── GET /support/cases -- retention cases (mine, or everyone's for a viewer) ─

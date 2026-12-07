@@ -15,8 +15,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { Search, RefreshCw, Clock, CheckCircle2 } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
-import { SortTh, useClientSort } from './sxSort';
-import { dateTime, errText } from './supportFormat';
+import { PickTh, useClientSort, useColumnFilters } from './sxSort';
+import { dateTime, day, etDay, errText } from './supportFormat';
 
 const VIEWS = [['all', 'All'], ['open', 'Waiting for closer'], ['done', 'Closer replied']];
 // A closer finishing a tag arrives as this notification.
@@ -59,7 +59,16 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
   const all = data?.tags || [];
   const found = !needle ? all : all.filter((t) => [t.customer_name, t.reference_no, t.client_name, t.closer_name, t.tagged_by_name, t.note, t.closer_note]
     .some((v) => String(v || '').toLowerCase().includes(needle)));
-  const rows = useClientSort(found, {
+  const dayCell = (v) => { const d = etDay(v); return [d, day(d)]; };
+  const cols = useColumnFilters(found, {
+    tagged: (r) => dayCell(r.created_at), customer: (r) => r.customer_name, client: (r) => r.client_name,
+    policy: (r) => r.reference_no, closer: (r) => r.closer_name, agent: (r) => r.tagged_by_name,
+    note: (r) => r.note, status: (r) => (r.status === 'done' ? 'Replied' : 'Waiting'),
+    reply: (r) => [r.status === 'done' ? (r.closer_note || 'Done (no note)') : '', r.status === 'done' ? (r.closer_note || 'Done (no note)') : 'No reply yet'],
+    replied: (r) => (r.done_at ? dayCell(r.done_at) : ['', 'Not replied']),
+  }, keep.filters);
+  keep.filters = cols.filters;
+  const rows = useClientSort(cols.visible, {
     tagged: (r) => r.created_at, customer: (r) => r.customer_name, client: (r) => r.client_name,
     policy: (r) => r.reference_no, closer: (r) => r.closer_name, agent: (r) => r.tagged_by_name,
     note: (r) => r.note, status: (r) => r.status, reply: (r) => r.closer_note, replied: (r) => r.done_at,
@@ -68,7 +77,7 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
   const counts = data?.counts;
   const countOf = (k) => (!counts ? '' : ` (${k === 'all' ? counts.open + counts.done : counts[k]})`);
   const everyone = !!data?.all_agents;
-  const cols = everyone ? 10 : 9;
+  const colCount = everyone ? 10 : 9;
   const now = Date.now();
 
   return (
@@ -97,22 +106,17 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
           <table className="sx-grid">
             <thead>
               <tr>
-                <SortTh label="Tagged on" k="tagged" {...th} />
-                <SortTh label="Customer" k="customer" {...th} />
-                <SortTh label="Client" k="client" {...th} />
-                <SortTh label="Policy Number" k="policy" {...th} />
-                <SortTh label="Closer" k="closer" {...th} />
-                {everyone && <SortTh label="Tagged by" k="agent" {...th} />}
-                <SortTh label="What was asked" k="note" {...th} />
-                <SortTh label="Status" k="status" {...th} />
-                <SortTh label="Closer's reply" k="reply" {...th} />
-                <SortTh label="Replied on" k="replied" {...th} />
+                {[['tagged', 'Tagged on'], ['customer', 'Customer'], ['client', 'Client'], ['policy', 'Policy Number'], ['closer', 'Closer'],
+                  ...(everyone ? [['agent', 'Tagged by']] : []),
+                  ['note', 'What was asked'], ['status', 'Status'], ['reply', "Closer's reply"], ['replied', 'Replied on']].map(([k, label]) => (
+                  <PickTh key={k} label={label} k={k} {...th} {...cols.pick(k)} />
+                ))}
               </tr>
             </thead>
             <tbody>
               {!loading && rows.sorted.length === 0 && (
-                <tr><td colSpan={cols}><div className="sx-empty">
-                  {search ? 'Nothing matches your search.'
+                <tr><td colSpan={colCount}><div className="sx-empty">
+                  {cols.active.length ? 'Nothing matches the filters.' : search ? 'Nothing matches your search.'
                     : view === 'open' ? 'No closer is holding a request. Everyone has replied.'
                       : view === 'done' ? 'No closer has replied yet.'
                         : 'No closer has been tagged yet. Open a policy and press Tag Closer.'}
@@ -153,6 +157,7 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
       <div className="sx-statusbar">
         <span>{loading ? 'Loading...' : `${rows.sorted.length.toLocaleString()} record${rows.sorted.length === 1 ? '' : 's'}`}</span>
         {all.length >= 500 && <span>Showing the newest 500.</span>}
+        {cols.active.length > 0 && <button type="button" className="sx-link" onClick={cols.clear}>Clear all filters</button>}
       </div>
     </>
   );

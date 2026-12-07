@@ -6,7 +6,8 @@
 //     keeps { key, dir } and sends it with the request;
 //   - the small in-memory tables (calls on a policy, report rows) sort in the
 //     browser with useClientSort below.
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import client from '../../api/client';
 import { ChevronUp, ChevronDown, ChevronsUpDown, Filter } from 'lucide-react';
 import SxPopover from './sxPopover';
 
@@ -37,25 +38,41 @@ export function SortTh({ label, k, sort, onSort, num = false, title }) {
 // only called while the list is open (or a value is picked), so a grid with a
 // filter on every header does not count every column on every render.
 // A long list (dates, names) gets a box to type in.
+// A PAGED list cannot count its own columns: it passes loadOptions instead, an
+// async function asked each time the list opens (answering the options, or
+// { options, more }), and valueLabel, the wording of the value now picked.
 const SEARCH_FROM = 9;
-export function PickTh({ label, k, sort, onSort, options, value, onPick, allLabel = 'All', num = false, title }) {
+export function PickTh({ label, k, sort, onSort, options, loadOptions, value, valueLabel, onPick, allLabel = 'All', num = false, title }) {
   const btn = useRef(null);
   const [open, setOpen] = useState(false);
   const [find, setFind] = useState('');
   const close = useCallback(() => { setOpen(false); setFind(''); }, []);
   const on = sort?.key === k;
-  const list = open || value ? (typeof options === 'function' ? options() : options) : [];
+  const [remote, setRemote] = useState(null);                    // null = still loading
+  const asked = useRef(loadOptions);
+  asked.current = loadOptions;
+  useEffect(() => {
+    if (!open || !asked.current) return undefined;
+    let live = true;
+    setRemote(null);
+    asked.current().then((o) => { if (live) setRemote(Array.isArray(o) ? { options: o } : (o || { options: [] })); })
+      .catch((e) => { if (live) setRemote({ options: [], error: e?.response?.data?.error || 'Could not load the list.' }); });
+    return () => { live = false; };
+  }, [open]);
+  const isRemote = !!loadOptions;
+  const waiting = isRemote && open && remote === null;
+  const list = isRemote ? (remote?.options || []) : (open || value ? (typeof options === 'function' ? options() : options) : []);
   const picked = list.find((o) => o.key === value);
   const total = list.reduce((n, o) => n + o.count, 0);
   const needle = find.trim().toLowerCase();
   const shown = needle ? list.filter((o) => String(o.label).toLowerCase().includes(needle)) : list;
-  const choose = (key) => { onPick(key); close(); };
+  const choose = (key, text) => { onPick(key, text); close(); };
   const sortBy = (dir) => { onSort(on && sort.dir === dir ? null : { key: k, dir }); close(); };
   return (
     <th className={num ? 'num' : ''} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button ref={btn} type="button" className={`sx-sort ${value || on ? 'on' : ''}`} onClick={() => (open ? close() : setOpen(true))}
         aria-haspopup="dialog" aria-expanded={open} title={title || `Filter or sort by ${label}`}>
-        <span>{label}{value ? `: ${picked?.label || value}` : ''}</span>
+        <span>{label}{value ? `: ${valueLabel || picked?.label || value}` : ''}</span>
         {value ? <Filter size={12} aria-hidden="true" /> : null}
         {on ? (sort.dir === 'asc' ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />) : <ChevronDown size={13} aria-hidden="true" />}
       </button>
@@ -68,13 +85,16 @@ export function PickTh({ label, k, sort, onSort, options, value, onPick, allLabe
           <span>{allLabel}</span><span className="sx-pop-count">{total}</span>
         </button>
         {shown.map((o) => (
-          <button key={o.key} type="button" className={`sx-pop-item ${value === o.key ? 'on' : ''}`} onClick={() => choose(o.key)}>
+          <button key={o.key} type="button" className={`sx-pop-item ${value === o.key ? 'on' : ''}`} onClick={() => choose(o.key, o.label)}>
             <span>{o.label}</span><span className="sx-pop-count">{o.count}</span>
           </button>
         ))}
+        {waiting && <div className="sx-hint" style={{ padding: '4px 8px' }}>Loading...</div>}
+        {remote?.error && <div className="sx-note bad" style={{ margin: 3 }}>{remote.error}</div>}
+        {remote?.more && <div className="sx-hint" style={{ padding: '4px 8px' }}>Only the first {list.length} values are listed. Use the Search box for the others.</div>}
         {needle && shown.length === 0 && <div className="sx-hint" style={{ padding: '4px 8px' }}>Nothing matches.</div>}
         {/* The picked value is no longer in the list (the tab or the dates changed). */}
-        {value && !picked && (
+        {value && !picked && !isRemote && (
           <button type="button" className="sx-pop-item on" onClick={() => choose('')}>
             <span>{value} (none here) - show all</span><span className="sx-pop-count">0</span>
           </button>
@@ -157,4 +177,33 @@ export function useColumnFilters(rows, getters, initial) {
   // The header props for column k.
   const pick = (k) => ({ options: optionsFor(k), value: filters[k] || '', onPick: (v) => setFilter(k, v) });
   return { filters, active, visible, pick, clear };
+}
+
+// ── header filters on a PAGED policy list ───────────────────────────────────
+// Cancelled / Active / Client Policies hold more rows than one page, so the
+// SERVER filters (f = {column: value}) and lists a column's values
+// (GET /support/policies/facets). baseParams() = the list's own parameters
+// (view, search, client...), so the values offered are those of the list on
+// screen. labelOf(column, key) words a value; the server only sends keys.
+export function usePolicyFilters(baseParams, labelOf) {
+  const [picked, setPicked] = useState({});                      // { column: { v, label } }
+  const keys = Object.keys(picked);
+  // What goes to the server, and a stable string for effect dependencies.
+  const param = keys.length ? JSON.stringify(Object.fromEntries(keys.map((k) => [k, picked[k].v]))) : undefined;
+  const base = useRef(baseParams);
+  base.current = baseParams;
+  const pick = (k) => ({
+    value: picked[k]?.v || '',
+    valueLabel: picked[k]?.label,
+    onPick: (v, label) => setPicked((f) => { const next = { ...f }; if (v) next[k] = { v, label: label || v }; else delete next[k]; return next; }),
+    loadOptions: async () => {
+      const r = await client.get('support/policies/facets', { params: { ...base.current(), column: k, f: param } });
+      return {
+        more: r.data.more,
+        options: (r.data.options || []).map((o) => ({ ...o, label: labelOf?.(k, o.key) ?? (o.key === NONE ? '(blank)' : o.key) })),
+      };
+    },
+  });
+  const clear = useCallback(() => setPicked({}), []);
+  return { param, active: keys, pick, clear };
 }

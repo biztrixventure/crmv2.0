@@ -71,6 +71,9 @@ export const toneClass = (outcomes, key) => {
 };
 
 // Monthly payment date as stored on the sale form: an ISO day, or free text.
+// The US Eastern calendar day of an instant, as YYYY-MM-DD (for grouping by day).
+export const etDay = (v) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : '');
+
 export const monthlyDate = (v) => (!v || v === '-' ? '' : day(v));
 
 // Row colour for a CASE: Saved takes the Saved colour whatever the last call
