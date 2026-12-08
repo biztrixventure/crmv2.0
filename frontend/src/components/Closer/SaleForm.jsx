@@ -18,6 +18,7 @@ import { useUserColors } from '../../hooks/useUserColors';
 import { isPostDateDispo } from '../../utils/dispositions';
 import ThemedDate from '../UI/ThemedDate';
 import CardConfirmDialog from './CardConfirmDialog';
+import { usePaymentConfirm } from '../../hooks/usePaymentConfirm';
 
 // ISO timestamp → <ThemedDate withTime> value (local wall-clock).
 const isoToLocalInput = (iso) => {
@@ -111,6 +112,9 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
   // gone when the form closes.
   const [pendingSale, setPendingSale] = useState(null);
   const [cardDraft, setCardDraft]     = useState(null);
+  // Is the popup required, and which payment modes it offers: Business Rules
+  // -> Payment Confirmation. Unknown (still loading / fetch failed) = required.
+  const paymentConfirm = usePaymentConfirm();
   // Plans + clients are per-company and live under the CLOSER company. When
   // editing (esp. from the Compliance shell, where the editing user's company
   // differs from the sale's), load the SALE's own company so the stored
@@ -434,7 +438,8 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
     // An edit goes straight through. A NEW sale stops at the card popup first:
     // every door that creates a sale uses this form, so this is the one place
     // that makes everyone fill it.
-    if (existingSale) onSubmit(payload);
+    // Switched off by the superadmin = sent straight away, nothing asked.
+    if (existingSale || !paymentConfirm.enabled) onSubmit(payload);
     else setPendingSale(payload);
     // Remember repeatable values (city/make/model/plan…) for future autocomplete.
     rememberValues(fields, formData);
@@ -942,6 +947,7 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
 
       <CardConfirmDialog
         open={!!pendingSale}
+        methods={paymentConfirm.methods.filter(m => m.enabled)}
         customerName={pendingSale?.customer_name || ''}
         mailingAddress={pendingSale?.customer_address || ''}
         initial={cardDraft}

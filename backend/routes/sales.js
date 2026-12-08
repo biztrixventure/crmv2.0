@@ -510,8 +510,11 @@ router.post(
     // sale. It is NOT required here on purpose: the popup is what makes
     // everyone fill it, and a hard requirement on the server would refuse
     // every sale from a browser tab still on the previous build.
+    // Switched off in Business Rules -> Payment Confirmation = nothing is
+    // checked and nothing is stored, even when a browser tab that loaded
+    // before the switch still sends one.
     let cardValue = null;
-    if (req.body.card_confirmation != null) {
+    if (req.body.card_confirmation != null && await cardConfirm.isEnabled(req.user.company_id)) {
       const checked = cardConfirm.clean(req.body.card_confirmation);
       if (!checked.ok) return res.status(400).json({ error: checked.error, code: 'CARD_CONFIRM_INVALID' });
       cardValue = checked.value;

@@ -71,6 +71,73 @@ describe('clean', () => {
   });
 });
 
+describe('clean: payment modes (mig 368)', () => {
+  test('no kind sent is a card (browsers on the previous build)', () => {
+    expect(cc.clean(good(), NOW).value).toMatchObject({ kind: 'card', method_key: 'card', method_label: 'Card' });
+  });
+
+  test('bank: routing + account, no billing question, no expiry', () => {
+    const r = cc.clean({ kind: 'bank', method: 'bank', method_label: 'Bank account', name_same: true,
+      routing_number: '021000021', account_number: '000123456789' }, NOW);
+    expect(r.ok).toBe(true);
+    expect(r.value).toMatchObject({
+      kind: 'bank', routing_number: '021000021', number: '000123456789', last4: '6789',
+      billing_same: null, exp_month: null, exp_year: null, brand: null,
+    });
+  });
+
+  test('bank: a bad routing number or a short account is refused', () => {
+    const bank = (over) => cc.clean({ kind: 'bank', name_same: true, routing_number: '021000021', account_number: '123456', ...over }, NOW);
+    expect(bank({ routing_number: '021000022' }).ok).toBe(false);
+    expect(bank({ routing_number: '12345678' }).ok).toBe(false);
+    expect(bank({ routing_number: '000000000' }).ok).toBe(false);
+    expect(bank({ account_number: '123' }).ok).toBe(false);
+    expect(bank({}).ok).toBe(true);
+  });
+
+  test('other: typed details, nothing locked', () => {
+    const r = cc.clean({ kind: 'other', method: 'cheque', method_label: 'Cheque', name_same: false, name_on_card: 'Jane Roe',
+      payment_details: 'Cheque no. 1042' }, NOW);
+    expect(r.ok).toBe(true);
+    expect(r.value).toMatchObject({ kind: 'other', method_key: 'cheque', method_label: 'Cheque', number: null, last4: null, payment_details: 'Cheque no. 1042' });
+  });
+
+  test('other: needs details, and never a card number in them', () => {
+    expect(cc.clean({ kind: 'other', name_same: true, payment_details: '' }, NOW).ok).toBe(false);
+    expect(cc.clean({ kind: 'other', name_same: true, payment_details: 'card 4242 4242 4242 4242' }, NOW).ok).toBe(false);
+  });
+
+  test('an unknown kind is refused', () => {
+    expect(cc.clean(good({ kind: 'crypto' }), NOW).ok).toBe(false);
+  });
+});
+
+describe('settings', () => {
+  test('never saved, or unreadable: ON with card + bank', () => {
+    [null, undefined, 'x', [], 5].forEach((raw) => {
+      const s = cc.settings(raw);
+      expect(s.enabled).toBe(true);
+      expect(s.methods.map((m) => m.key)).toEqual(['card', 'bank']);
+    });
+  });
+  test('switched off', () => {
+    expect(cc.settings({ enabled: false }).enabled).toBe(false);
+  });
+  test('on with every mode off is OFF', () => {
+    const s = cc.settings({ enabled: true, methods: [{ key: 'card', label: 'Card', kind: 'card', enabled: false }] });
+    expect(s.enabled).toBe(false);
+  });
+  test('custom modes: key from the label, unknown kind reads as other, duplicates dropped', () => {
+    const s = cc.settings({ enabled: true, methods: [
+      { label: 'Money Order', kind: 'weird' }, { key: 'money_order', label: 'Again', kind: 'other' }, { label: '' },
+    ] });
+    expect(s.methods).toEqual([{ key: 'money_order', label: 'Money Order', kind: 'other', enabled: true }]);
+  });
+  test('an empty list falls back to the defaults', () => {
+    expect(cc.settings({ enabled: true, methods: [] }).methods.map((m) => m.key)).toEqual(['card', 'bank']);
+  });
+});
+
 describe('canView', () => {
   test('compliance, support and superadmin only', () => {
     expect(cc.canView('superadmin')).toBe(true);

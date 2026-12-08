@@ -24,16 +24,31 @@ const stamp = (v) => (v ? new Date(v).toLocaleString('en-US', {
   timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
 }) : '');
 
-// The rows every screen prints, as [label, value]. The number itself is not
-// here: the host draws it next to its Show button.
-export const cardLines = (c) => (!c ? [] : [
-  ['Name on card', c.name_same ? 'Same as the customer' : c.name_on_card],
-  ['Billing address', c.billing_same ? 'Same as the mailing address' : c.billing_address],
-  ['Expiry date', `${two(c.exp_month)}/${String(c.exp_year).slice(-2)}`],
-  ['Confirmed by', [c.confirmed_by_name, stamp(c.created_at) && `${stamp(c.created_at)} ET`].filter(Boolean).join(' - ')],
-]);
-
-export const maskedCard = (c) => (!c ? '' : `${c.card_brand ? `${c.card_brand} ` : ''}ending ${c.card_last4}`);
+// What every screen prints, in order: `before` rows, then the locked number
+// (the host draws it next to its Show button -- `secretLabel` is null for a
+// mode that has no number), then `after` rows. Rows are [label, value].
+// The payment mode (mig 368) decides the wording: card | bank | other.
+export const paymentView = (c) => {
+  if (!c) return null;
+  const kind = c.kind || 'card';
+  const who = c.name_same ? 'Same as the customer' : c.name_on_card;
+  const by = ['Confirmed by', [c.confirmed_by_name, stamp(c.created_at) && `${stamp(c.created_at)} ET`].filter(Boolean).join(' - ')];
+  const mode = ['Payment mode', c.method_label || 'Card'];
+  if (kind === 'bank') {
+    return {
+      before: [mode, ['Name on account', who], ['Routing number', c.routing_number]],
+      secretLabel: 'Account number', masked: `ending ${c.card_last4}`, after: [by],
+    };
+  }
+  if (kind === 'other') {
+    return { before: [mode, ['Payer name', who], ['Details', c.payment_details]], secretLabel: null, masked: '', after: [by] };
+  }
+  return {
+    before: [mode, ['Name on card', who], ['Billing address', c.billing_same ? 'Same as the mailing address' : c.billing_address]],
+    secretLabel: 'Card number', masked: `${c.card_brand ? `${c.card_brand} ` : ''}ending ${c.card_last4}`,
+    after: [['Expiry date', `${two(c.exp_month)}/${String(c.exp_year).slice(-2)}`], by],
+  };
+};
 
 export function useCardConfirmation(path) {
   const [state, setState] = useState({ loading: !!path, confirmation: null, error: '' });
@@ -59,14 +74,16 @@ export function useCardConfirmation(path) {
     setBusy(true);
     try {
       const r = await client.post(`${path}/reveal`);
-      setNumber(formatCardNumber(r.data?.number || ''));
+      // Only a card number is grouped in fours; an account number is shown as it is.
+      const raw = r.data?.number || '';
+      setNumber((state.confirmation?.kind || 'card') === 'card' ? formatCardNumber(raw) : raw);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setNumber(''), HIDE_MS);
       setState((s) => ({ ...s, error: '' }));
     } catch (e) {
       setState((s) => ({ ...s, error: e?.response?.data?.error || 'Could not show the card number.' }));
     } finally { setBusy(false); }
-  }, [path, busy]);
+  }, [path, busy, state.confirmation]);
 
   return { ...state, number, busy, reveal, hide };
 }

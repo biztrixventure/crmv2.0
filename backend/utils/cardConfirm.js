@@ -20,6 +20,20 @@
 //
 // Nothing here ever logs a number, and nothing here may throw into a sale:
 // `save()` swallows every error and answers false.
+//
+// PAYMENT MODES (mig 368). A card is not the only way a customer pays. Each
+// confirmation has a KIND, and the kind decides which boxes exist:
+//   card   card number + expiry + the billing-address question
+//   bank   routing number (9 digits, in the clear: it names a bank, not a
+//          person) + account number (locked exactly like a card number)
+//   other  a mode the superadmin added (Cheque, Zelle ...): free-text details
+// The table and the payload key keep their first names (`sale_card_
+// confirmations`, `card_confirmation`, `card_enc` = whichever number is the
+// secret one) because browsers on the previous build still send them.
+//
+// THE SWITCH lives in business_config `sales.payment_confirm` (Business Rules
+// -> Payment Confirmation): `{ enabled, methods:[{key,label,kind,enabled}] }`.
+// `settings()` is the one reader; the frontend twin is hooks/usePaymentConfirm.js.
 // ============================================================================
 const crypto = require('crypto');
 const { supabaseAdmin } = require('../config/database');
@@ -29,6 +43,34 @@ const TABLE = 'sale_card_confirmations';
 const VIEWS = 'sale_card_views';
 const SECRET_NAME = 'card_confirm.key';
 const TEXT_MAX = 200;
+const CONFIG_KEY = 'sales.payment_confirm';
+const KINDS = ['card', 'bank', 'other'];
+const DEFAULT_METHODS = [
+  { key: 'card', label: 'Card', kind: 'card', enabled: true },
+  { key: 'bank', label: 'Bank account', kind: 'bank', enabled: true },
+];
+const slug = (s) => String(s || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
+
+// The setting as the app uses it. Never saved = ON with the default modes
+// (that is how the popup shipped). A malformed value falls back the same way,
+// so a bad save can never silently switch the requirement off.
+function settings(raw) {
+  const ok = raw && typeof raw === 'object' && !Array.isArray(raw);
+  const list = ok && Array.isArray(raw.methods) ? raw.methods : null;
+  const seen = new Set();
+  const methods = (list || DEFAULT_METHODS).map((m) => {
+    const kind = KINDS.includes(m?.kind) ? m.kind : 'other';
+    const label = String(m?.label || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const key = slug(m?.key || label);
+    if (!key || !label || seen.has(key)) return null;
+    seen.add(key);
+    return { key, label, kind, enabled: m.enabled !== false };
+  }).filter(Boolean);
+  const use = methods.length ? methods : DEFAULT_METHODS;
+  const enabled = ok ? raw.enabled !== false : true;
+  // Switched on with every mode off has nothing to ask: that is OFF.
+  return { enabled: enabled && use.some((m) => m.enabled), methods: use };
+}
 
 // ── pure helpers ─────────────────────────────────────────────────────────────
 const digitsOf = (s) => String(s == null ? '' : s).replace(/\D/g, '');
@@ -54,6 +96,13 @@ const BRANDS = [
 ];
 const brandOf = (d) => (BRANDS.find(([, re]) => re.test(d)) || [null])[0];
 
+// US bank routing number: 9 digits with the ABA checksum (weights 3, 7, 1).
+function routingValid(d) {
+  if (!/^\d{9}$/.test(d || '')) return false;
+  const w = [3, 7, 1, 3, 7, 1, 3, 7, 1];
+  return d.split('').reduce((sum, c, i) => sum + (+c) * w[i], 0) % 10 === 0 && d !== '000000000';
+}
+
 const text = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX);
 
 // A boolean that was really answered. `undefined` / '' is "not answered".
@@ -73,17 +122,47 @@ function clean(input, now = new Date()) {
   }
 
   const nameSame = yesNo(input.name_same);
-  if (nameSame === null) return { ok: false, error: 'Answer whether the name on the card is the same as the customer.' };
+  if (nameSame === null) return { ok: false, error: 'Answer whether the payer is the same as the customer.' };
   const nameOnCard = nameSame ? null : text(input.name_on_card);
-  if (!nameSame && nameOnCard.length < 2) return { ok: false, error: 'Enter the name on the card.' };
+  if (!nameSame && nameOnCard.length < 2) return { ok: false, error: 'Enter the name of the payer.' };
 
-  const billingSame = yesNo(input.billing_same);
-  if (billingSame === null) return { ok: false, error: 'Answer whether the mailing address is the same as the billing address.' };
-  const billingAddress = billingSame ? null : text(input.billing_address);
-  if (!billingSame && billingAddress.length < 5) return { ok: false, error: 'Enter the billing address.' };
+  const kind = input.kind == null || input.kind === '' ? 'card' : String(input.kind);
+  if (!KINDS.includes(kind)) return { ok: false, error: 'Pick how the customer is paying.' };
+  const methodLabel = text(input.method_label).slice(0, 60) || { card: 'Card', bank: 'Bank account', other: 'Other' }[kind];
+  const methodKey = slug(input.method || kind) || kind;
 
-  if ([nameOnCard, billingAddress].some((s) => s && holdsCardNumber(s))) {
+  // The billing address belongs to a card. The other modes are not asked.
+  let billingSame = null, billingAddress = null;
+  if (kind === 'card') {
+    billingSame = yesNo(input.billing_same);
+    if (billingSame === null) return { ok: false, error: 'Answer whether the mailing address is the same as the billing address.' };
+    billingAddress = billingSame ? null : text(input.billing_address);
+    if (!billingSame && billingAddress.length < 5) return { ok: false, error: 'Enter the billing address.' };
+  }
+
+  const details = kind === 'other' ? text(input.payment_details) : null;
+  if (kind === 'other' && details.length < 3) return { ok: false, error: 'Enter the payment details.' };
+
+  if ([nameOnCard, billingAddress, details, methodLabel].some((s) => s && holdsCardNumber(s))) {
     return { ok: false, error: 'Put the card number in the card number box only.' };
+  }
+
+  const base = {
+    kind, method_key: methodKey, method_label: methodLabel,
+    name_same: nameSame, name_on_card: nameOnCard || null,
+    billing_same: billingSame, billing_address: billingAddress || null,
+    number: null, last4: null, brand: null, exp_month: null, exp_year: null,
+    routing_number: null, payment_details: details || null,
+  };
+
+  if (kind === 'other') return { ok: true, value: base };
+
+  if (kind === 'bank') {
+    const routing = digitsOf(input.routing_number);
+    if (!routingValid(routing)) return { ok: false, error: 'The routing number is not valid. It is 9 digits; check it with the customer.' };
+    const account = digitsOf(input.account_number);
+    if (account.length < 4 || account.length > 17) return { ok: false, error: 'The account number is not valid. Check it with the customer.' };
+    return { ok: true, value: { ...base, number: account, last4: account.slice(-4), routing_number: routing } };
   }
 
   const number = digitsOf(input.card_number);
@@ -106,12 +185,7 @@ function clean(input, now = new Date()) {
 
   return {
     ok: true,
-    value: {
-      name_same: nameSame, name_on_card: nameOnCard || null,
-      billing_same: billingSame, billing_address: billingAddress || null,
-      number, last4: number.slice(-4), brand: brandOf(number),
-      exp_month: month, exp_year: year,
-    },
+    value: { ...base, number, last4: number.slice(-4), brand: brandOf(number), exp_month: month, exp_year: year },
   };
 }
 
@@ -180,18 +254,30 @@ async function save(saleIds, value, actorId) {
   try {
     const ids = (saleIds || []).filter(Boolean);
     if (!ids.length || !value) return false;
-    const k = await writeKey();
-    if (!k) { logger.warn('CARD_CONFIRM', 'no key available -- confirmation not stored'); return false; }
+    // A mode with no number (kind 'other') locks nothing and needs no key.
+    const k = value.number ? await writeKey() : null;
+    if (value.number && !k) { logger.warn('CARD_CONFIRM', 'no key available -- confirmation not stored'); return false; }
+    const kind = value.kind || 'card';
     const rows = ids.map((id) => ({
       sale_id: id,
       name_same: value.name_same, name_on_card: value.name_on_card,
       billing_same: value.billing_same, billing_address: value.billing_address,
-      card_enc: seal(value.number, id, k.key), key_id: k.id,
+      card_enc: k ? seal(value.number, id, k.key) : null, key_id: k ? k.id : null,
       card_last4: value.last4, card_brand: value.brand,
       exp_month: value.exp_month, exp_year: value.exp_year,
       confirmed_by: actorId || null,
+      // mig 368. Always written, a card included: an upsert over an older row
+      // of another kind must not keep that row's kind.
+      kind, method_key: value.method_key || kind, method_label: value.method_label || null,
+      routing_number: value.routing_number || null, payment_details: value.payment_details || null,
     }));
-    const { error } = await supabaseAdmin.from(TABLE).upsert(rows, { onConflict: 'sale_id' });
+    let { error } = await supabaseAdmin.from(TABLE).upsert(rows, { onConflict: 'sale_id' });
+    // Backend ahead of mig 368: those columns are not there yet. A card needs
+    // none of them, so it is stored the 367 way instead of being lost.
+    if (error && kind === 'card' && (error.code === '42703' || error.code === 'PGRST204')) {
+      const old = rows.map(({ kind: _k, method_key: _m, method_label: _l, routing_number: _r, payment_details: _d, ...rest }) => rest);
+      ({ error } = await supabaseAdmin.from(TABLE).upsert(old, { onConflict: 'sale_id' }));
+    }
     if (error) { logger.warn('CARD_CONFIRM', `store failed: ${error.code || ''} ${error.message}`); return false; }
     return true;
   } catch (e) {
@@ -200,12 +286,19 @@ async function save(saleIds, value, actorId) {
   }
 }
 
-const SUMMARY_COLS = 'sale_id, name_same, name_on_card, billing_same, billing_address, card_last4, card_brand, exp_month, exp_year, confirmed_by, created_at';
+const BASE_COLS = 'sale_id, name_same, name_on_card, billing_same, billing_address, card_last4, card_brand, exp_month, exp_year, confirmed_by, created_at';
+const SUMMARY_COLS = `${BASE_COLS}, kind, method_key, method_label, routing_number, payment_details`;
 
 // What a viewer sees first: everything except the number. null = none on file.
 async function summary(saleId) {
-  const { data, error } = await supabaseAdmin.from(TABLE).select(SUMMARY_COLS).eq('sale_id', saleId).maybeSingle();
+  let { data, error } = await supabaseAdmin.from(TABLE).select(SUMMARY_COLS).eq('sale_id', saleId).maybeSingle();
+  // Backend ahead of mig 368: the new columns are not there yet, every row is a card.
+  if (error && error.code === '42703') {
+    ({ data, error } = await supabaseAdmin.from(TABLE).select(BASE_COLS).eq('sale_id', saleId).maybeSingle());
+  }
   if (error || !data) return null;
+  data = { kind: 'card', method_label: 'Card', ...data };
+  if (!data.method_label) data.method_label = 'Card';
   let by = null;
   if (data.confirmed_by) {
     const { data: p } = await supabaseAdmin.from('user_profiles')
@@ -218,7 +311,8 @@ async function summary(saleId) {
 // The full number. THE LOG LINE IS WRITTEN FIRST: no record, no number.
 async function reveal(saleId, viewer) {
   const { data, error } = await supabaseAdmin.from(TABLE).select('card_enc, key_id').eq('sale_id', saleId).maybeSingle();
-  if (error || !data) return { ok: false, status: 404, error: 'No card confirmation on this sale.' };
+  if (error || !data) return { ok: false, status: 404, error: 'No payment confirmation on this sale.' };
+  if (!data.card_enc) return { ok: false, status: 404, error: 'This payment mode has no number to show.' };
   const { error: logErr } = await supabaseAdmin.from(VIEWS)
     .insert({ sale_id: saleId, viewer_id: viewer.id, viewer_role: viewer.role || null });
   if (logErr) return { ok: false, status: 500, error: 'Could not record this view, so the number was not shown.' };
@@ -232,4 +326,16 @@ async function reveal(saleId, viewer) {
   }
 }
 
-module.exports = { clean, canView, save, summary, reveal, seal, open, luhnValid, brandOf, holdsCardNumber };
+// Is the popup required right now, for this company? One read, cached by
+// businessConfig. Anything that goes wrong reads as ON.
+async function isEnabled(companyId) {
+  try {
+    const { getConfig } = require('./businessConfig');
+    return settings(await getConfig(companyId, CONFIG_KEY, null)).enabled;
+  } catch (_) { return true; }
+}
+
+module.exports = {
+  clean, canView, save, summary, reveal, seal, open, luhnValid, brandOf, holdsCardNumber,
+  routingValid, settings, isEnabled, CONFIG_KEY, DEFAULT_METHODS,
+};

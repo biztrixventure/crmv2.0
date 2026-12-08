@@ -1828,3 +1828,39 @@ there is no box, no column, and `clean()` refuses a payload that carries one.
   may store a card number; free text here is refused if it holds one.
 - Tested 2026-12-08: 15 unit tests + 26 in-process checks on the live DB with
   the 4242 test card on one sale (cleaned up). NOT clicked through in a browser.
+
+### Payment confirmation: a switch, and more than a card (mig 368, applied 2026-12-08)
+The mig 367 popup is now **Business Rules -> Payment Confirmation**
+(`PaymentConfirmRules.jsx`, superadmin). `business_config`
+`sales.payment_confirm` = `{ enabled, methods: [{ key, label, kind, enabled }] }`.
+- **Never saved = ON with Card + Bank account**, and so is an unreadable value
+  or a failed fetch: the requirement must not vanish by accident. ON with every
+  mode off = OFF (nothing to ask). `settings()` in `utils/cardConfirm.js` and
+  `resolvePaymentConfirm()` in `hooks/usePaymentConfirm.js` are TWINS.
+- **OFF**: `SaleForm` sends straight away, and `POST /sales` ignores a
+  `card_confirmation` a stale tab still sends (`isEnabled(req.user.company_id)`)
+  -- nothing checked, nothing stored. Per-company override works like every
+  other rule (scope picker).
+- **A mode's KIND decides the boxes** and is fixed once the mode exists:
+  `card` (billing question + number + expiry), `bank` (routing + account
+  number), `other` (typed details: Cheque, Zelle ...). A superadmin adds modes
+  of any kind; the billing-address question is asked for a card only.
+- Storage is the same table. `card_enc` / `card_last4` hold WHICHEVER number
+  is the secret one (card or bank account) -- the names stay because deployed
+  browsers and the 367 backend write them, and the payload key is still
+  `card_confirmation` (no `kind` sent = card). `routing_number` is in the
+  clear: it names a bank, not a person. `kind='other'` locks nothing
+  (`card_enc` NULL) and its reveal answers 404.
+- `method_label` is snapshotted on the row: renaming or removing a mode never
+  changes what an old sale says.
+- **`NULL ~ 'regex'` is NULL, and a CHECK passes on NULL.** The first 368 let a
+  bank row through with no routing number; the constraint now says
+  `IS NOT NULL AND ~`. Found by the live check, not by reading.
+- `save()` always writes `kind`: an upsert over a row of another kind must not
+  keep that kind. (Card-only retry without the 368 columns on 42703/PGRST204.)
+- Readers see "Payment confirmation" via `paymentView()` in
+  `hooks/useCardConfirmation.js` (one shape for the drawer and the support
+  policy screen).
+- Tested 2026-12-08: 26 unit tests + 10 in-process checks on the live DB (bank,
+  other, card on one sale, cleaned up). The live setting was read, never
+  written. NOT clicked through in a browser.

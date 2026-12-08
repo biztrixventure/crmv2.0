@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Settings2, RefreshCw, Search, BarChart3, ShieldCheck, Bell, Building2, Copy, ClipboardX, LayoutTemplate, Workflow, LayoutDashboard, Car, Gauge, Boxes, Highlighter, CalendarClock, PartyPopper, CircleDollarSign, Award } from 'lucide-react';
+import { Settings2, RefreshCw, Search, BarChart3, ShieldCheck, Bell, Building2, Copy, ClipboardX, LayoutTemplate, Workflow, LayoutDashboard, Car, Gauge, Boxes, Highlighter, CalendarClock, PartyPopper, CircleDollarSign, Award, CreditCard } from 'lucide-react';
 import client from '../../../api/client';
 import ResellRules from './ResellRules';
 import DedupRules from './DedupRules';
@@ -16,6 +16,7 @@ import BatchRules from './BatchRules';
 import SaleHighlightRules from './SaleHighlightRules';
 import DpStatusClientsRules from './DpStatusClientsRules';
 import PostDateRules from './PostDateRules';
+import PaymentConfirmRules from './PaymentConfirmRules';
 import CelebrationRules from './CelebrationRules';
 import CopyProtectionRules from './CopyProtectionRules';
 import QaScoreRules from './QaScoreRules';
@@ -38,6 +39,7 @@ const PAGES = [
   { id: 'sale_highlight', label: 'Sale Highlight',       icon: Highlighter, Component: SaleHighlightRules },
   { id: 'dp_status_clients', label: 'DP Status Clients', icon: CircleDollarSign, Component: DpStatusClientsRules },
   { id: 'post_dates',   label: 'Post Dates',             icon: CalendarClock, Component: PostDateRules },
+  { id: 'payment_confirm', label: 'Payment Confirmation', icon: CreditCard,  Component: PaymentConfirmRules },
   { id: 'celebrations', label: 'Celebrations',           icon: PartyPopper, Component: CelebrationRules },
   // Whether an AGENT sees their own QA score. It sits with the other coaching
   // decisions rather than in the QA shell: the QA team scores the call, the
