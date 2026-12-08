@@ -6,6 +6,9 @@ const errorHandler = (err, req, res, next) => {
   if (safeBody.password)     safeBody.password     = '[redacted]';
   if (safeBody.new_password) safeBody.new_password = '[redacted]';
   if (safeBody.old_password) safeBody.old_password = '[redacted]';
+  // The sale form carries a card number in here (mig 367). It must never
+  // reach a log line.
+  if (safeBody.card_confirmation) safeBody.card_confirmation = '[redacted]';
 
   const errorContext = {
     method: req.method,

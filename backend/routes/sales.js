@@ -3,6 +3,7 @@ const { body, validationResult } = require('express-validator');
 const { supabaseAdmin } = require('../config/database');
 const { asyncHandler } = require('../middleware/errorHandler');
 const logger = require('../utils/logger');
+const cardConfirm = require('../utils/cardConfirm');
 const { etDateToUtcStart, etDateToUtcEnd } = require('../utils/etUtils');
 const notifications = require('../utils/notificationService');
 const { hasPermission, isSuperAdmin, isCompanyMember, isCloserSideScope } = require('../models/helpers');
@@ -503,6 +504,19 @@ router.post(
       return res.status(400).json({ errors: errors.array() });
     }
 
+    // Card confirmation (mig 367): name on card, billing address, card number +
+    // expiry, filled in by the closer in a popup before the sale is sent.
+    // Checked BEFORE anything is written, so a bad one never leaves a half-made
+    // sale. It is NOT required here on purpose: the popup is what makes
+    // everyone fill it, and a hard requirement on the server would refuse
+    // every sale from a browser tab still on the previous build.
+    let cardValue = null;
+    if (req.body.card_confirmation != null) {
+      const checked = cardConfirm.clean(req.body.card_confirmation);
+      if (!checked.ok) return res.status(400).json({ error: checked.error, code: 'CARD_CONFIRM_INVALID' });
+      cardValue = checked.value;
+    }
+
     const userId = req.user.id;
     // company_id comes from the TRANSFER (fronter company) if linked,
     // otherwise from the closer's own company (for direct sales)
@@ -831,10 +845,17 @@ router.post(
       } catch (err) { logger.error('DISPO_AUTO', 'sale create dispo log failed', err); }
     }
 
+    // The card confirmation goes to its own encrypted table, never onto the
+    // sale row. save() cannot throw: the sale above is already made.
+    const cardSaved = cardValue
+      ? await cardConfirm.save(createdSales.map(s => s.id), cardValue, userId)
+      : null;
+
     res.status(201).json({
       sale: primarySale,
       sales: createdSales,
       count: createdSales.length,
+      card_confirmation_saved: cardSaved,
       // Item 4 — non-blocking post-create advisory (UI surfaces it): even a
       // closer who outran the banner learns the customer holds an active policy.
       advisory: activeAdvisory,
@@ -2630,6 +2651,31 @@ router.post('/:id/resell', [
     sale: created,
     old_sale: { id: old.id, status: oldStatusNext || old.status },
   });
+}));
+
+// ============================================================================
+// Card confirmation (mig 367) -- READ side, compliance + superadmin.
+// The closer who typed it has no way back to it: there is no branch here for
+// any other role. The support desk has its own door (/support/policies/:id/card).
+//   GET  /sales/:id/card-confirmation          everything except the number
+//   POST /sales/:id/card-confirmation/reveal   the full number; every call is logged
+// ============================================================================
+const CARD_READERS = ['superadmin', 'compliance_manager'];
+const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ''));
+
+router.get('/:id/card-confirmation', asyncHandler(async (req, res) => {
+  if (!CARD_READERS.includes(req.user.role)) return res.status(403).json({ error: 'Not allowed' });
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Sale not found' });
+  res.json({ confirmation: await cardConfirm.summary(req.params.id) });
+}));
+
+router.post('/:id/card-confirmation/reveal', asyncHandler(async (req, res) => {
+  if (!CARD_READERS.includes(req.user.role)) return res.status(403).json({ error: 'Not allowed' });
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Sale not found' });
+  const out = await cardConfirm.reveal(req.params.id, req.user);
+  if (!out.ok) return res.status(out.status).json({ error: out.error });
+  res.set('Cache-Control', 'no-store');
+  res.json({ number: out.number });
 }));
 
 module.exports = router;

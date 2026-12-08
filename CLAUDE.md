@@ -1788,3 +1788,43 @@ No migration. Every column name on the desk now filters as well as sorts.
 - Tested 2026-12-08, read-only on the live DB: for every column of all three
   views the values' counts add up to the list total and picking a value returns
   exactly its count (43 checks). NOT clicked through in a browser.
+
+### Card confirmation before a sale is sent (mig 367, applied 2026-12-08)
+A NEW sale does not go on Submit: `SaleForm` holds the checked payload and
+opens `components/Closer/CardConfirmDialog.jsx`. The closer answers, with the
+customer: name on card same as the customer (Yes / No), mailing address same
+as the billing address (Yes / No), card number + expiry. **No CVV, ever** --
+there is no box, no column, and `clean()` refuses a payload that carries one.
+- **Both questions are Yes / No with nothing pre-picked.** A tick box cannot
+  tell "not the same" from "nobody answered". "No" asks for the other value.
+- **The popup is in `SaleForm`, so every door that creates a sale gets it**
+  (StaffShell, ManagerShell, the two closer dashboards). An edit
+  (`existingSale`) skips it. A refused sale (409) reopens it with what was
+  typed (`cardDraft`, memory only).
+- **The server does NOT require it** (`POST /sales` validates one when sent,
+  400 `CARD_CONFIRM_INVALID`): a hard requirement would refuse every sale from
+  a browser tab on the previous build, and bulk upload has no popup.
+- **The number never touches `sales`** (read by every role, exported,
+  snapshotted by the audit trigger, copied to transfers). It goes to
+  `sale_card_confirmations` (service-role only), AES-256-GCM in
+  `backend/utils/cardConfirm.js`, the sale id bound in as additional data.
+  Last 4 + brand are in the clear. A multi-car submit writes one row per sale.
+- **Key**: env `CARD_CONFIRM_KEY` (64 hex) when set; otherwise one generated
+  once into `app_secrets` `card_confirm.key`. Each row records `key_id`
+  (`env` | `db`), so setting the env key later does not orphan older rows.
+  Today it is `db` -- the key sits in the same database as the data.
+- **Readers**: superadmin, compliance_manager, support agent (own clients),
+  support manager. Decided by `canView()`. NOT the closer, managers or
+  readonly_admin. Two doors: `GET /sales/:id/card-confirmation` (+ `/reveal`)
+  for compliance / superadmin, shown in `SaleDetailDrawer`;
+  `GET /support/policies/:saleId/card` (+ `/reveal`) for the desk, shown on
+  `PolicyScreen` (`work.can_card`). One hook: `hooks/useCardConfirmation.js`.
+- **The full number is a second call and every one is logged**
+  (`sale_card_views`; the log line is written FIRST -- no record, no number).
+  The screen drops it again after 30 seconds.
+- `save()` never throws: the sale is already made. The response carries
+  `card_confirmation_saved`. `errorHandler` redacts `card_confirmation`.
+- This is the proper place for what mig 350 pulled out of chat. Nothing else
+  may store a card number; free text here is refused if it holds one.
+- Tested 2026-12-08: 15 unit tests + 26 in-process checks on the live DB with
+  the 4242 test card on one sale (cleaned up). NOT clicked through in a browser.

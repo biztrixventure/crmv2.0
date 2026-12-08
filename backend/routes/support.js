@@ -36,6 +36,7 @@ const { getConfig, setConfig } = require('../utils/businessConfig');
 const { isDesignated } = require('../utils/moduleAccess');
 const fm = require('../utils/firstMonthly');
 const sr = require('../utils/supportReports');
+const cardConfirm = require('../utils/cardConfirm');
 
 const router = express.Router();
 
@@ -682,10 +683,34 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
       can_note: access.canWork,
       can_cancel: access.canWork && sale.status === 'closed_won',
       can_monthly_date: access.canWork && !CANCELLED.includes(sale.status),
+      // The closer's card confirmation (mig 367): agents, the support manager,
+      // compliance and superadmin. Not readonly_admin.
+      can_card: cardConfirm.canView(access.role, { supportManager: access.isManager }),
       reason: !access.canWork ? 'view_only' : live && live.agent_id !== req.user.id ? 'other_agent' : null,
       held_by: live && live.agent_id !== req.user.id ? (names[live.agent_id] || 'another agent') : null,
     },
   });
+}));
+
+// The closer's card confirmation for this policy (mig 367). Same scope as the
+// policy itself; the full number is a separate call and every one is logged.
+const cardGate = (fn) => gate(async (req, res, access) => {
+  if (!cardConfirm.canView(access.role, { supportManager: access.isManager })) return res.status(403).json({ error: 'Not allowed' });
+  if (!safeUuid(req.params.saleId)) return res.status(404).json({ error: 'Policy not found' });
+  const { data: sale } = await supabaseAdmin.from('sales').select('id, client_name').eq('id', req.params.saleId).maybeSingle();
+  if (!mayTouchSale(sale, access)) return res.status(404).json({ error: 'Policy not found' });
+  return fn(req, res, sale);
+});
+
+router.get('/policies/:saleId/card', cardGate(async (req, res, sale) => {
+  res.json({ confirmation: await cardConfirm.summary(sale.id) });
+}));
+
+router.post('/policies/:saleId/card/reveal', cardGate(async (req, res, sale) => {
+  const out = await cardConfirm.reveal(sale.id, req.user);
+  if (!out.ok) return res.status(out.status).json({ error: out.error });
+  res.set('Cache-Control', 'no-store');
+  res.json({ number: out.number });
 }));
 
 // ── POST /support/policies/:saleId/calls -- log one call ────────────────────

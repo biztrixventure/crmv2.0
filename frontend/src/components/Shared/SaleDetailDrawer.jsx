@@ -4,6 +4,7 @@ import { SmartText, BalancedText } from '../UI';
 import SaleStatusBadge from '../UI/SaleStatusBadge';
 import client from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
+import { useCardConfirmation, cardLines, maskedCard } from '../../hooks/useCardConfirmation';
 import { useFocus } from '../../contexts/FocusContext';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import DrawerShell from './DrawerShell';
@@ -144,6 +145,10 @@ export default function SaleDetailDrawer({ sale: saleProp, onClose, onResold }) 
   const [viewSale, setViewSale] = useState(null);
   useEffect(() => { setViewSale(null); }, [saleProp?.id]);
   const sale = viewSale || saleProp;
+  // Card confirmation: compliance + superadmin (the support desk has its own screen).
+  // Above the early return below: a hook must run on every render.
+  const canSeeCard = ['superadmin', 'compliance_manager'].includes(user?.role);
+  const card = useCardConfirmation(canSeeCard && sale?.id ? `sales/${sale.id}/card-confirmation` : '');
   const openSibling = (id) => {
     client.get(`sales/${id}`)
       .then(r => { if (r.data?.sale) setViewSale(r.data.sale); })
@@ -454,6 +459,37 @@ export default function SaleDetailDrawer({ sale: saleProp, onClose, onResold }) 
               return <Section key={s.id} title={s.label || s.id}>{rows}</Section>;
             });
           })()}
+
+          {/* The closer's card confirmation (mig 367). Compliance + superadmin
+              only; the server refuses everyone else, and for them the hook is
+              given no path so it does not even ask. */}
+          {canSeeCard && card.confirmation && (
+            <Section title="Card confirmation">
+              {cardLines(card.confirmation).slice(0, 2).map(([l, val]) => <Row key={l} label={l} value={val} />)}
+              <Row label="Card number" value={
+                <span className="inline-flex items-center gap-2 flex-wrap justify-end">
+                  <span className="font-mono">{card.number || maskedCard(card.confirmation)}</span>
+                  <button type="button" onClick={card.number ? card.hide : card.reveal} disabled={card.busy}
+                    className="px-2 py-0.5 rounded-md text-xs font-semibold border disabled:opacity-50"
+                    style={{ borderColor: 'var(--color-border)', color: 'var(--color-primary-600)' }}>
+                    {card.number ? 'Hide' : card.busy ? 'Opening...' : 'Show number'}
+                  </button>
+                </span>
+              } />
+              {cardLines(card.confirmation).slice(2).map(([l, val]) => <Row key={l} label={l} value={val} />)}
+              <p className="text-[11px] mt-2 mb-2" style={{ color: 'var(--color-text-tertiary)' }}>
+                Showing the full number is recorded with your name. It hides again after 30 seconds. The CVV is never stored.
+              </p>
+              {card.error && <p role="alert" className="text-xs mt-0 mb-2" style={{ color: 'var(--color-error-600)' }}>{card.error}</p>}
+            </Section>
+          )}
+          {canSeeCard && !card.loading && !card.confirmation && !card.error && (
+            <Section title="Card confirmation">
+              <p className="text-xs my-2" style={{ color: 'var(--color-text-tertiary)' }}>
+                No card confirmation on this sale. It was keyed before the confirmation step existed, or not through the sale form.
+              </p>
+            </Section>
+          )}
 
           {/* Lifetime customer banner (G17 / G27). Visible only when the
               customer touched more than one company across the system —

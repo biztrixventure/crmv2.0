@@ -17,6 +17,7 @@ import { useVehicleYearRange } from '../../hooks/useVehicleYearRange';
 import { useUserColors } from '../../hooks/useUserColors';
 import { isPostDateDispo } from '../../utils/dispositions';
 import ThemedDate from '../UI/ThemedDate';
+import CardConfirmDialog from './CardConfirmDialog';
 
 // ISO timestamp → <ThemedDate withTime> value (local wall-clock).
 const isoToLocalInput = (iso) => {
@@ -103,6 +104,13 @@ function mapToSaleColumns(formData) {
 const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoading = false }) => {
   const [fronters, setFronters]       = useState([]);
   const [errors, setErrors]           = useState({});
+  // Card confirmation (mig 367). A NEW sale is not sent on Submit: the checked
+  // payload waits here while the closer answers the card popup. `cardDraft`
+  // is what they typed, kept so a refused sale (duplicate Reference No ...)
+  // does not cost them the card number twice. It lives in memory only and is
+  // gone when the form closes.
+  const [pendingSale, setPendingSale] = useState(null);
+  const [cardDraft, setCardDraft]     = useState(null);
   // Plans + clients are per-company and live under the CLOSER company. When
   // editing (esp. from the Compliance shell, where the editing user's company
   // differs from the sale's), load the SALE's own company so the stored
@@ -390,7 +398,7 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
     const mapped = mapToSaleColumns(clean);
     const dynVal = (type) => { const f = fields.find(x => x.field_type === type); return f ? (clean[f.name] || '') : ''; };
 
-    onSubmit({
+    const payload = {
       ...mapped,
       form_data:        clean,
       transfer_id:      transfer?.id || undefined,
@@ -422,7 +430,12 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
       // One extra sale per additional car. Strip car-field values from the shared
       // base so a blank field on car #2 doesn't inherit car #1's vehicle data.
       additional_cars: extraCars.map(car => buildCarPayload({ ...personalData, ...car })),
-    });
+    };
+    // An edit goes straight through. A NEW sale stops at the card popup first:
+    // every door that creates a sale uses this form, so this is the one place
+    // that makes everyone fill it.
+    if (existingSale) onSubmit(payload);
+    else setPendingSale(payload);
     // Remember repeatable values (city/make/model/plan…) for future autocomplete.
     rememberValues(fields, formData);
     extraCars.forEach(car => rememberValues(carFields, car));
@@ -926,6 +939,20 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
           )}
         </button>
       </div>
+
+      <CardConfirmDialog
+        open={!!pendingSale}
+        customerName={pendingSale?.customer_name || ''}
+        mailingAddress={pendingSale?.customer_address || ''}
+        initial={cardDraft}
+        onBack={() => setPendingSale(null)}
+        onConfirm={(card, draft) => {
+          const sale = pendingSale;
+          setCardDraft(draft);
+          setPendingSale(null);
+          onSubmit({ ...sale, card_confirmation: card });
+        }}
+      />
     </form>
   );
 };

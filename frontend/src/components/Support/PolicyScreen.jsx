@@ -35,6 +35,7 @@ import {
   outcomeOf, toneClass, monthlyDate,
 } from './supportFormat';
 import { fmTone } from './fmTone';
+import { useCardConfirmation, cardLines, maskedCard } from '../../hooks/useCardConfirmation';
 
 const Fld = ({ label, value, cls = '', span = '' }) => (
   <div className={`sx-fld ${span}`}>
@@ -51,6 +52,8 @@ export default function PolicyScreen({
   const [cancelling, setCancelling] = useState(false);
   const [movingDate, setMovingDate] = useState(false);   // the 1st monthly date is being changed
   const [data, setData] = useState(null);
+  // The closer's card confirmation (mig 367). No path = the hook asks nothing.
+  const card = useCardConfirmation(data?.work?.can_card ? `support/policies/${saleId}/card` : '');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('history');
@@ -356,6 +359,33 @@ export default function PolicyScreen({
           <Fld label="Last Outcome" value={lastOutcome?.label} />
           <Fld label="Follow up on" value={dateTime(c?.next_follow_up_at)} />
         </div>
+
+        {data.work?.can_card && (
+          <div className="sx-section">
+            <div className="sx-section-title">Card Confirmation</div>
+            <div className="sx-pane">
+              {card.loading ? <div className="sx-hint">Loading...</div>
+                : !card.confirmation ? (
+                  <div className="sx-hint">{card.error || 'No card confirmation on this policy. It was sold before the confirmation step existed.'}</div>
+                ) : (
+                  <>
+                    <div className="sx-form">
+                      {cardLines(card.confirmation).slice(0, 2).map(([l, val]) => <Fld key={l} label={l} value={val} cls="wrap" />)}
+                      <Fld label="Card number" value={card.number || maskedCard(card.confirmation)} />
+                      {cardLines(card.confirmation).slice(2).map(([l, val]) => <Fld key={l} label={l} value={val} />)}
+                    </div>
+                    <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <button type="button" className="sx-btn" disabled={card.busy} onClick={card.number ? card.hide : card.reveal}>
+                        {card.number ? 'Hide card number' : card.busy ? 'Opening...' : 'Show card number'}
+                      </button>
+                      <span className="sx-hint">Showing the full number is recorded with your name. It hides again after 30 seconds. The CVV is never stored.</span>
+                    </div>
+                    {card.error && <div className="sx-note bad" role="alert">{card.error}</div>}
+                  </>
+                )}
+            </div>
+          </div>
+        )}
 
         <div className="sx-section">
           <div className="sx-section-title">Details</div>
