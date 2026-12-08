@@ -4,6 +4,10 @@
 // The closer confirms the payment with the customer:
 //   1. How is the customer paying?          one of the modes switched on in
 //      Business Rules -> Payment Confirmation (asked only when there are 2+)
+//  1b. Do you have the card / bank account / payment details to enter?
+//      Yes / No (mig 369). Yes = the boxes below. No = nothing more is asked,
+//      and the sale goes with the mode alone. Asked for every mode unless a
+//      superadmin unticked "Closer may answer No" for it in Business Rules.
 //   2. Is the payer's name the customer's own name?            Yes / No
 //   3. What that mode needs:
 //        card   billing-address question, card number, expiry
@@ -28,7 +32,7 @@ import { CreditCard, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { digitsOf, formatCardNumber, validateCard, validateExpiry } from '../../utils/cardValidate';
 
 const EMPTY = {
-  method: '', name_same: null, name_on_card: '', billing_same: null, billing_address: '',
+  method: '', has_details: null, name_same: null, name_on_card: '', billing_same: null, billing_address: '',
   card_number: '', exp: '', routing_number: '', account_number: '', payment_details: '',
 };
 
@@ -74,6 +78,8 @@ function Choice({ id, question, hint, value, options, onChange, error }) {
 }
 
 const YES_NO = [[true, 'Yes, the same'], [false, 'No, different']];
+const HAS_DETAILS = [[true, 'Yes'], [false, 'No']];
+const DETAILS_OF = { card: 'card details', bank: 'bank account details', other: 'payment details' };
 
 function Field({ id, text, error, hint, children }) {
   return (
@@ -116,6 +122,10 @@ export default function CardConfirmDialog({ open, methods = [], customerName = '
 
   const method = methods.find((m) => m.key === v.method) || null;
   const kind = method?.kind || null;
+  // A skippable mode asks first; a "must be entered" mode goes straight to its boxes.
+  const asksFirst = !!method?.optional;
+  const skipped = asksFirst && v.has_details === false;
+  const showDetails = !!method && (!asksFirst || v.has_details === true);
   const set = (k, val) => { setV((s) => ({ ...s, [k]: val })); setErrors((e) => ({ ...e, [k]: '' })); };
   const card = validateCard({ number: v.card_number });
   const expDigits = digitsOf(v.exp);
@@ -125,6 +135,8 @@ export default function CardConfirmDialog({ open, methods = [], customerName = '
   const check = () => {
     const e = {};
     if (!method) e.method = 'Pick how the customer is paying.';
+    if (asksFirst && v.has_details === null) e.has_details = 'Pick Yes or No.';
+    if (!showDetails) { setErrors(e); return Object.keys(e).length === 0; }
     if (v.name_same === null) e.name_same = 'Pick Yes or No.';
     if (v.name_same === false && v.name_on_card.trim().length < 2) e.name_on_card = 'Enter the name exactly as the customer gives it.';
     if (kind === 'card') {
@@ -150,6 +162,10 @@ export default function CardConfirmDialog({ open, methods = [], customerName = '
 
   const confirm = () => {
     if (!check()) return;
+    if (skipped) {
+      onConfirm({ method: method.key, method_label: method.label, kind, number_given: false }, v);
+      return;
+    }
     const out = {
       method: method.key, method_label: method.label, kind,
       name_same: v.name_same,
@@ -193,7 +209,13 @@ export default function CardConfirmDialog({ open, methods = [], customerName = '
               question="How is the customer paying?" options={methods.map((m) => [m.key, m.label])} />
           )}
 
-          {method && (
+          {asksFirst && (
+            <Choice id="ccd-has" value={v.has_details} onChange={(x) => set('has_details', x)} error={errors.has_details}
+              question={`Do you have the ${DETAILS_OF[kind]} to enter for this payment?`} options={HAS_DETAILS}
+              hint="No = nothing more to enter here." />
+          )}
+
+          {showDetails && (
             <>
               <Choice id="ccd-name" value={v.name_same} onChange={(x) => set('name_same', x)} error={errors.name_same}
                 question={`Is ${NAME_OF[kind]} the same as the customer's name?`} options={YES_NO}
@@ -207,7 +229,7 @@ export default function CardConfirmDialog({ open, methods = [], customerName = '
             </>
           )}
 
-          {kind === 'card' && (
+          {showDetails && kind === 'card' && (
             <>
               <Choice id="ccd-bill" value={v.billing_same} onChange={(x) => set('billing_same', x)} error={errors.billing_same}
                 question="Is the mailing address the same as the card's billing address?" options={YES_NO}
@@ -237,7 +259,7 @@ export default function CardConfirmDialog({ open, methods = [], customerName = '
             </>
           )}
 
-          {kind === 'bank' && (
+          {showDetails && kind === 'bank' && (
             <div className="grid grid-cols-2 gap-3">
               <Field id="ccd-routing" text="Routing number" error={errors.routing_number}
                 hint={routingValid(routing) ? 'Routing number looks right' : '9 digits'}>
@@ -253,7 +275,7 @@ export default function CardConfirmDialog({ open, methods = [], customerName = '
             </div>
           )}
 
-          {kind === 'other' && (
+          {showDetails && kind === 'other' && (
             <Field id="ccd-details" text={`${method.label} details`} error={errors.payment_details}
               hint="What the customer is paying with and its reference. Never a card number.">
               <input id="ccd-details" className={inputCls} style={box} maxLength={200} autoComplete="off"

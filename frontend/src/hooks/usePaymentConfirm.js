@@ -15,6 +15,7 @@
 //   * A failed fetch                        -> the same. The requirement must
 //     not vanish because one request failed.
 //   * Switched on with every mode switched off -> OFF (nothing to ask).
+//   * A mode's `optional` is true unless saved as a literal false.
 // ============================================================================
 import { useEffect, useState } from 'react';
 import client from '../api/client';
@@ -26,8 +27,8 @@ export const PAYMENT_KINDS = [
   { key: 'other', label: 'Other (typed details)' },
 ];
 export const DEFAULT_PAYMENT_METHODS = [
-  { key: 'card', label: 'Card', kind: 'card', enabled: true },
-  { key: 'bank', label: 'Bank account', kind: 'bank', enabled: true },
+  { key: 'card', label: 'Card', kind: 'card', enabled: true, optional: true },
+  { key: 'bank', label: 'Bank account', kind: 'bank', enabled: true, optional: true },
 ];
 
 export const methodSlug = (s) => String(s || '').toLowerCase().trim()
@@ -43,7 +44,9 @@ export function resolvePaymentConfirm(raw) {
     const key = methodSlug(m?.key || label);
     if (!key || !label || seen.has(key)) return null;
     seen.add(key);
-    return { key, label, kind, enabled: m.enabled !== false };
+    // optional (mig 369): the popup first asks "are there details to enter?"
+    // and the closer may answer No. Every mode, unless saved as a literal false.
+    return { key, label, kind, enabled: m.enabled !== false, optional: m.optional !== false };
   }).filter(Boolean);
   const use = methods.length ? methods : DEFAULT_PAYMENT_METHODS;
   const enabled = ok ? raw.enabled !== false : true;

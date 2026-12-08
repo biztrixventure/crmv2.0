@@ -514,9 +514,15 @@ router.post(
     // checked and nothing is stored, even when a browser tab that loaded
     // before the switch still sends one.
     let cardValue = null;
-    if (req.body.card_confirmation != null && await cardConfirm.isEnabled(req.user.company_id)) {
+    const payCfg = req.body.card_confirmation != null ? await cardConfirm.load(req.user.company_id) : null;
+    if (payCfg && payCfg.enabled) {
       const checked = cardConfirm.clean(req.body.card_confirmation);
       if (!checked.ok) return res.status(400).json({ error: checked.error, code: 'CARD_CONFIRM_INVALID' });
+      // "No, nothing to enter" is refused for a mode a superadmin marked as
+      // "must be entered" in Business Rules (mig 369).
+      if (!cardConfirm.maySkip(payCfg, checked.value)) {
+        return res.status(400).json({ error: 'The payment details are required for this payment mode.', code: 'CARD_CONFIRM_INVALID' });
+      }
       cardValue = checked.value;
     }
 

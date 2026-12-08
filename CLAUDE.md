@@ -1864,3 +1864,28 @@ The mig 367 popup is now **Business Rules -> Payment Confirmation**
 - Tested 2026-12-08: 26 unit tests + 10 in-process checks on the live DB (bank,
   other, card on one sale, cleaned up). The live setting was read, never
   written. NOT clicked through in a browser.
+
+### Payment confirmation: "do you have the details?" Yes / No (mig 369, applied 2026-12-09)
+The popup's first question after the payment mode is now **"Do you have the
+card / bank account / payment details to enter for this payment?"** Yes = the
+usual boxes. No = nothing more is asked and the sale goes with the mode alone.
+- **Every mode asks it by default.** A superadmin unticks **Closer may answer
+  No** on a mode (Business Rules -> Payment Confirmation) to make its details
+  required again. `methods[].optional`, true unless saved as a literal `false`
+  -- in BOTH twins (`settings()` / `resolvePaymentConfirm()`).
+- A "No" is stored as a row with `number_given = false`: mode + label + who +
+  when, and NOTHING else (no name answer, no number, no last four). `name_same`
+  lost NOT NULL for that; the CHECK still demands it on every full row.
+  Readers see "Card details: Not entered. The closer answered No." and no Show
+  button (`paymentView`); `reveal` answers 404.
+- `POST /sales` refuses a "No" for a mode marked must-be-entered
+  (`cardConfirm.maySkip(cfg, value)`, 400 `CARD_CONFIRM_INVALID`). `load()` is
+  the one settings read; `isEnabled()` is built on it.
+- **This makes the card number skippable by any closer**, by the operator's
+  choice. To require it again: untick the switch per mode.
+- `save()` always writes `number_given` (an upsert over a full row must not
+  keep its number -- it does not: checked). Retries without the column only
+  for a full confirmation.
+- Tested 2026-12-09: 32 unit tests + 15 in-process checks on the live DB on one
+  sale (cleaned up, 5 rows before and after). The live setting was read, never
+  written. NOT clicked through in a browser.

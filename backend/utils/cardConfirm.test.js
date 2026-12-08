@@ -112,6 +112,44 @@ describe('clean: payment modes (mig 368)', () => {
   });
 });
 
+describe('clean: "No, nothing to enter" (mig 369)', () => {
+  test('records the mode and nothing else', () => {
+    const r = cc.clean({ kind: 'card', method: 'card', method_label: 'Card', number_given: false }, NOW);
+    expect(r.ok).toBe(true);
+    expect(r.value).toMatchObject({
+      kind: 'card', method_key: 'card', number_given: false,
+      name_same: null, number: null, last4: null, exp_month: null, billing_same: null,
+    });
+  });
+  test('a number sent along with "No" is dropped, not stored', () => {
+    const r = cc.clean(good({ number_given: false }), NOW);
+    expect(r.value.number).toBeNull();
+    expect(r.value.last4).toBeNull();
+  });
+  test('a full answer says number_given true', () => {
+    expect(cc.clean(good(), NOW).value.number_given).toBe(true);
+  });
+  test('any mode can answer No, and a CVV is still refused', () => {
+    expect(cc.clean({ kind: 'other', method: 'cheque', number_given: false }, NOW).value)
+      .toMatchObject({ kind: 'other', method_key: 'cheque', number_given: false, payment_details: null });
+    expect(cc.clean({ kind: 'card', number_given: false, cvv: '123' }, NOW).ok).toBe(false);
+  });
+  test('maySkip: not a mode marked "must be entered", not one switched off', () => {
+    const cfg = cc.settings({ enabled: true, methods: [
+      { key: 'card', label: 'Card', kind: 'card', optional: true },
+      { key: 'bank', label: 'Bank account', kind: 'bank', optional: false },
+      { key: 'old_card', label: 'Old card', kind: 'card', optional: true, enabled: false },
+    ] });
+    const no = (method, kind) => cc.clean({ kind, method, number_given: false }, NOW).value;
+    expect(cc.maySkip(cfg, no('card', 'card'))).toBe(true);
+    expect(cc.maySkip(cfg, no('bank', 'bank'))).toBe(false);
+    expect(cc.maySkip(cfg, no('old_card', 'card'))).toBe(false);
+    expect(cc.maySkip(cc.settings(null), no('card', 'card'))).toBe(true);
+    expect(cc.maySkip(cfg, no('unknown', 'card'))).toBe(false);
+    expect(cc.maySkip(cfg, cc.clean(good(), NOW).value)).toBe(true);
+  });
+});
+
 describe('settings', () => {
   test('never saved, or unreadable: ON with card + bank', () => {
     [null, undefined, 'x', [], 5].forEach((raw) => {
@@ -131,7 +169,16 @@ describe('settings', () => {
     const s = cc.settings({ enabled: true, methods: [
       { label: 'Money Order', kind: 'weird' }, { key: 'money_order', label: 'Again', kind: 'other' }, { label: '' },
     ] });
-    expect(s.methods).toEqual([{ key: 'money_order', label: 'Money Order', kind: 'other', enabled: true }]);
+    expect(s.methods).toEqual([{ key: 'money_order', label: 'Money Order', kind: 'other', enabled: true, optional: true }]);
+  });
+  test('optional: every mode, unless saved as a literal false', () => {
+    const s = cc.settings({ enabled: true, methods: [
+      { key: 'card', label: 'Card', kind: 'card' },
+      { key: 'bank', label: 'Bank account', kind: 'bank', optional: false },
+      { key: 'cheque', label: 'Cheque', kind: 'other', optional: true },
+    ] });
+    expect(s.methods.map((m) => m.optional)).toEqual([true, false, true]);
+    expect(cc.settings(null).methods.every((m) => m.optional === true)).toBe(true);
   });
   test('an empty list falls back to the defaults', () => {
     expect(cc.settings({ enabled: true, methods: [] }).methods.map((m) => m.key)).toEqual(['card', 'bank']);

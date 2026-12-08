@@ -46,8 +46,8 @@ const TEXT_MAX = 200;
 const CONFIG_KEY = 'sales.payment_confirm';
 const KINDS = ['card', 'bank', 'other'];
 const DEFAULT_METHODS = [
-  { key: 'card', label: 'Card', kind: 'card', enabled: true },
-  { key: 'bank', label: 'Bank account', kind: 'bank', enabled: true },
+  { key: 'card', label: 'Card', kind: 'card', enabled: true, optional: true },
+  { key: 'bank', label: 'Bank account', kind: 'bank', enabled: true, optional: true },
 ];
 const slug = (s) => String(s || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
 
@@ -64,7 +64,10 @@ function settings(raw) {
     const key = slug(m?.key || label);
     if (!key || !label || seen.has(key)) return null;
     seen.add(key);
-    return { key, label, kind, enabled: m.enabled !== false };
+    // optional (mig 369): the popup first asks "are there details to enter?"
+    // and the closer may answer No. That is how EVERY mode works unless a
+    // superadmin unticks it for a mode (a literal false = must be entered).
+    return { key, label, kind, enabled: m.enabled !== false, optional: m.optional !== false };
   }).filter(Boolean);
   const use = methods.length ? methods : DEFAULT_METHODS;
   const enabled = ok ? raw.enabled !== false : true;
@@ -121,15 +124,31 @@ function clean(input, now = new Date()) {
     return { ok: false, error: 'The CVV must never be sent or stored.' };
   }
 
-  const nameSame = yesNo(input.name_same);
-  if (nameSame === null) return { ok: false, error: 'Answer whether the payer is the same as the customer.' };
-  const nameOnCard = nameSame ? null : text(input.name_on_card);
-  if (!nameSame && nameOnCard.length < 2) return { ok: false, error: 'Enter the name of the payer.' };
-
   const kind = input.kind == null || input.kind === '' ? 'card' : String(input.kind);
   if (!KINDS.includes(kind)) return { ok: false, error: 'Pick how the customer is paying.' };
   const methodLabel = text(input.method_label).slice(0, 60) || { card: 'Card', bank: 'Bank account', other: 'Other' }[kind];
   const methodKey = slug(input.method || kind) || kind;
+
+  // mig 369: the closer answered "No, nothing to enter". Only the mode is
+  // recorded -- no name question, no number. Whether THIS mode may be skipped
+  // is the caller's check (`maySkip`): it needs the company's setting.
+  if (input.number_given === false || input.number_given === 'false') {
+    if (holdsCardNumber(methodLabel)) return { ok: false, error: 'Put the card number in the card number box only.' };
+    return {
+      ok: true,
+      value: {
+        kind, method_key: methodKey, method_label: methodLabel, number_given: false,
+        name_same: null, name_on_card: null, billing_same: null, billing_address: null,
+        number: null, last4: null, brand: null, exp_month: null, exp_year: null,
+        routing_number: null, payment_details: null,
+      },
+    };
+  }
+
+  const nameSame = yesNo(input.name_same);
+  if (nameSame === null) return { ok: false, error: 'Answer whether the payer is the same as the customer.' };
+  const nameOnCard = nameSame ? null : text(input.name_on_card);
+  if (!nameSame && nameOnCard.length < 2) return { ok: false, error: 'Enter the name of the payer.' };
 
   // The billing address belongs to a card. The other modes are not asked.
   let billingSame = null, billingAddress = null;
@@ -148,7 +167,7 @@ function clean(input, now = new Date()) {
   }
 
   const base = {
-    kind, method_key: methodKey, method_label: methodLabel,
+    kind, method_key: methodKey, method_label: methodLabel, number_given: true,
     name_same: nameSame, name_on_card: nameOnCard || null,
     billing_same: billingSame, billing_address: billingAddress || null,
     number: null, last4: null, brand: null, exp_month: null, exp_year: null,
@@ -270,11 +289,20 @@ async function save(saleIds, value, actorId) {
       // of another kind must not keep that row's kind.
       kind, method_key: value.method_key || kind, method_label: value.method_label || null,
       routing_number: value.routing_number || null, payment_details: value.payment_details || null,
+      // mig 369. Always written, for the same reason as `kind`.
+      number_given: value.number_given !== false,
     }));
     let { error } = await supabaseAdmin.from(TABLE).upsert(rows, { onConflict: 'sale_id' });
+    const missingCol = (e) => e && (e.code === '42703' || e.code === 'PGRST204');
+    // Backend ahead of mig 369: a full confirmation needs no `number_given`
+    // (the column's absence means true). A "No" answer cannot be stored there.
+    if (missingCol(error) && value.number_given !== false) {
+      rows.forEach((r) => { delete r.number_given; });
+      ({ error } = await supabaseAdmin.from(TABLE).upsert(rows, { onConflict: 'sale_id' }));
+    }
     // Backend ahead of mig 368: those columns are not there yet. A card needs
     // none of them, so it is stored the 367 way instead of being lost.
-    if (error && kind === 'card' && (error.code === '42703' || error.code === 'PGRST204')) {
+    if (missingCol(error) && kind === 'card' && value.number_given !== false) {
       const old = rows.map(({ kind: _k, method_key: _m, method_label: _l, routing_number: _r, payment_details: _d, ...rest }) => rest);
       ({ error } = await supabaseAdmin.from(TABLE).upsert(old, { onConflict: 'sale_id' }));
     }
@@ -287,17 +315,22 @@ async function save(saleIds, value, actorId) {
 }
 
 const BASE_COLS = 'sale_id, name_same, name_on_card, billing_same, billing_address, card_last4, card_brand, exp_month, exp_year, confirmed_by, created_at';
-const SUMMARY_COLS = `${BASE_COLS}, kind, method_key, method_label, routing_number, payment_details`;
+const COLS_368 = `${BASE_COLS}, kind, method_key, method_label, routing_number, payment_details`;
+const SUMMARY_COLS = `${COLS_368}, number_given`;
 
 // What a viewer sees first: everything except the number. null = none on file.
 async function summary(saleId) {
   let { data, error } = await supabaseAdmin.from(TABLE).select(SUMMARY_COLS).eq('sale_id', saleId).maybeSingle();
-  // Backend ahead of mig 368: the new columns are not there yet, every row is a card.
+  // Backend ahead of mig 369, then of mig 368: fall back one step at a time.
+  // Without 368 every row is a card; without 369 every row has its details.
+  if (error && error.code === '42703') {
+    ({ data, error } = await supabaseAdmin.from(TABLE).select(COLS_368).eq('sale_id', saleId).maybeSingle());
+  }
   if (error && error.code === '42703') {
     ({ data, error } = await supabaseAdmin.from(TABLE).select(BASE_COLS).eq('sale_id', saleId).maybeSingle());
   }
   if (error || !data) return null;
-  data = { kind: 'card', method_label: 'Card', ...data };
+  data = { kind: 'card', method_label: 'Card', number_given: true, ...data };
   if (!data.method_label) data.method_label = 'Card';
   let by = null;
   if (data.confirmed_by) {
@@ -326,16 +359,27 @@ async function reveal(saleId, viewer) {
   }
 }
 
-// Is the popup required right now, for this company? One read, cached by
-// businessConfig. Anything that goes wrong reads as ON.
-async function isEnabled(companyId) {
+// The setting in force for this company. One read, cached by businessConfig.
+// Anything that goes wrong reads as the default.
+async function load(companyId) {
   try {
     const { getConfig } = require('./businessConfig');
-    return settings(await getConfig(companyId, CONFIG_KEY, null)).enabled;
-  } catch (_) { return true; }
+    return settings(await getConfig(companyId, CONFIG_KEY, null));
+  } catch (_) { return settings(null); }
+}
+
+// Is the popup required right now, for this company?
+async function isEnabled(companyId) { return (await load(companyId)).enabled; }
+
+// May a cleaned value that says "No, nothing to enter" be accepted? Only for
+// a mode that is switched on and not marked "must be entered". A full
+// confirmation always may.
+function maySkip(cfg, value) {
+  if (!value || value.number_given !== false) return true;
+  return (cfg?.methods || []).some((m) => m.key === value.method_key && m.enabled && m.optional);
 }
 
 module.exports = {
   clean, canView, save, summary, reveal, seal, open, luhnValid, brandOf, holdsCardNumber,
-  routingValid, settings, isEnabled, CONFIG_KEY, DEFAULT_METHODS,
+  routingValid, settings, isEnabled, load, maySkip, CONFIG_KEY, DEFAULT_METHODS,
 };

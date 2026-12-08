@@ -34,6 +34,11 @@ export const paymentView = (c) => {
   const who = c.name_same ? 'Same as the customer' : c.name_on_card;
   const by = ['Confirmed by', [c.confirmed_by_name, stamp(c.created_at) && `${stamp(c.created_at)} ET`].filter(Boolean).join(' - ')];
   const mode = ['Payment mode', c.method_label || 'Card'];
+  // mig 369: the closer answered "No, nothing to enter".
+  if (c.number_given === false) {
+    const what = { bank: 'Bank account details', other: 'Payment details' }[kind] || 'Card details';
+    return { before: [mode, [what, 'Not entered. The closer answered No.']], secretLabel: null, masked: '', after: [by] };
+  }
   if (kind === 'bank') {
     return {
       before: [mode, ['Name on account', who], ['Routing number', c.routing_number]],

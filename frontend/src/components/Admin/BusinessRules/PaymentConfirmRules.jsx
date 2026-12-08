@@ -39,7 +39,7 @@ const PaymentConfirmRules = ({ config, onSave }) => {
   const clash = !!key && cfg.methods.some((m) => m.key === key);
   const add = () => {
     if (!key || clash) return;
-    push({ ...cfg, methods: [...cfg.methods, { key, label: label.slice(0, 60), kind: draft.kind, enabled: true }] });
+    push({ ...cfg, methods: [...cfg.methods, { key, label: label.slice(0, 60), kind: draft.kind, enabled: true, optional: true }] });
     setDraft({ label: '', kind: 'other' });
   };
 
@@ -81,11 +81,11 @@ const PaymentConfirmRules = ({ config, onSave }) => {
 
         <h3 className="text-sm font-bold text-text mb-2">Payment modes</h3>
         <div className="space-y-2">
-          <div className="grid grid-cols-[1fr_1.2fr_60px_auto] gap-2 px-1 text-[11px] font-bold uppercase tracking-wide text-text-tertiary">
-            <span>Name the closer sees</span><span>What it asks for</span><span>On</span><span />
+          <div className="grid grid-cols-[1fr_1.2fr_60px_110px_auto] gap-2 px-1 text-[11px] font-bold uppercase tracking-wide text-text-tertiary">
+            <span>Name the closer sees</span><span>What it asks for</span><span>On</span><span>Closer may answer No</span><span />
           </div>
           {cfg.methods.map((m, i) => (
-            <div key={`${m.key}:${m.label}`} className="grid grid-cols-[1fr_1.2fr_60px_auto] gap-2 items-center p-2 rounded-xl"
+            <div key={`${m.key}:${m.label}`} className="grid grid-cols-[1fr_1.2fr_60px_110px_auto] gap-2 items-center p-2 rounded-xl"
               style={{ background: 'var(--color-bg-secondary)' }}>
               <input type="text" defaultValue={m.label} maxLength={60} aria-label={`Name of payment mode ${m.label}`}
                 className="input text-sm py-1"
@@ -97,6 +97,12 @@ const PaymentConfirmRules = ({ config, onSave }) => {
               <label className="flex items-center justify-center cursor-pointer">
                 <input type="checkbox" checked={m.enabled} aria-label={`${m.label} on`}
                   onChange={(e) => setMethod(i, { enabled: e.target.checked })}
+                  className="w-4 h-4" style={{ accentColor: blue }} />
+              </label>
+              <label className="flex items-center justify-center cursor-pointer"
+                title="The popup first asks whether there are details to enter. No = the sale goes with nothing else entered.">
+                <input type="checkbox" checked={!!m.optional} aria-label={`Closer may answer No for ${m.label}`}
+                  onChange={(e) => setMethod(i, { optional: e.target.checked })}
                   className="w-4 h-4" style={{ accentColor: blue }} />
               </label>
               <button type="button" onClick={() => remove(i)} disabled={cfg.methods.length <= 1}
@@ -129,7 +135,9 @@ const PaymentConfirmRules = ({ config, onSave }) => {
         </div>
 
         <p className="text-[11px] mt-4 mb-0" style={{ color: 'var(--color-text-tertiary)' }}>
-          Every change here is saved as you make it. A closer's open sale form picks it up within about 30 seconds.
+          "Closer may answer No": the popup first asks whether there are payment details to enter.
+          Yes brings the usual boxes; No sends the sale with nothing else entered. Untick it for a mode to make
+          its details required. Every change here is saved as you make it. A closer's open sale form picks it up within about 30 seconds.
           Card and bank account numbers are stored locked; a typed "Other" detail is refused if it contains a card number.
         </p>
 
