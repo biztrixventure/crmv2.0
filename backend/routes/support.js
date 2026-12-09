@@ -1166,16 +1166,6 @@ router.get('/first-monthly', gate(async (req, res, access) => {
       r.last_follow_up = n?.last_follow_up ? { ...n.last_follow_up, agent_name: noteNames[n.last_follow_up.agent_id] || null } : null;
     });
   }
-  // Who is behind, according to the client's latest Delinquent report.
-  const lateBy = {};
-  const rowIds = rows.map(r => r.id);
-  for (let i = 0; i < rowIds.length; i += 200) {
-    const { data: late } = await supabaseAdmin.from('support_delinquency')
-      .select('sale_id, days_delinquent, due_amount, total_due, next_due_date, decline_message')
-      .eq('is_current', true).in('sale_id', rowIds.slice(i, i + 200));
-    (late || []).forEach(d => { lateBy[d.sale_id] = d; });
-  }
-  rows.forEach(r => { r.delinquent = lateBy[r.id] || null; });
   const due = rows.filter(r => r.needs_action);
   const inGroup = (g) => rows.filter(r => r.group === g);
   res.json({
@@ -1248,6 +1238,12 @@ router.post('/report-uploads', gate(async (req, res, access) => {
   if (LABEL[want] && want !== kind) {
     return res.status(400).json({ error: `This file is a ${LABEL[kind]} report. Upload it in the ${LABEL[kind]} box.`, code: 'WRONG_BOX' });
   }
+  // The Delinquent report is retired (2026-12-10): the Delinquent tab stands on
+  // the policy status + the 1st Monthly Status alone. Refused here as well as
+  // hidden on the screen, so a browser tab on the old build cannot file one.
+  if (kind === 'delinquent') {
+    return res.status(400).json({ error: 'The Delinquent report is no longer uploaded. The Delinquent tab now fills itself from the policy status and the 1st Monthly Status.', code: 'DELINQUENT_RETIRED' });
+  }
   const rows = kind === 'payment' ? sr.parsePayment(raw) : sr.parseDelinquent(raw);
   if (!rows.length) return res.status(400).json({ error: 'No row in the file has a policy number' });
   const fileName = String(req.body?.file_name || '').slice(0, 200) || null;
@@ -1318,67 +1314,41 @@ router.post('/report-uploads/:id/undo', gate(async (req, res, access) => {
   }
 }));
 
-// GET /support/delinquent -- ACTIVE policies whose payment is not received.
-// The rule (2026-12-09): policy active AND payment not received. A cancelled
-// policy is never listed, whatever its payment says -- there is nothing left
-// to collect and nobody should call about it. Two sources feed it: the
-// client's latest Delinquent report (when one is uploaded) and a declined 1st
-// Monthly Status, which needs no report at all.
-// An agent gets their clients' only; a row whose policy number is not in the
-// CRM has no client, so only someone who sees every client is shown it.
+// GET /support/delinquent -- policy CANCELLED and first monthly NOT received.
+// The rule (2026-12-10, the operator's "0 0"): policy cancelled AND the 1st
+// Monthly Status is a decline. It reverses the 2026-12-09 rule (active + not
+// received): an ACTIVE policy with a declined payment is a customer to CALL,
+// and it is on First Monthly -> Declined; once the policy is cancelled it
+// leaves that call list and is recorded here.
+// ONE source: the 1st Monthly Status. The client's Delinquent report is no
+// longer uploaded or read (its old rows stay in support_delinquency, unused).
+// A row leaves when the status is changed to something that is not a decline,
+// or when compliance makes the policy active again.
+// Scoped by the caller's clients like every other list on the desk.
 router.get('/delinquent', gate(async (req, res, access) => {
-  const { data, error } = await supabaseAdmin.from('support_delinquency')
-    .select('*').eq('is_current', true).order('days_delinquent', { ascending: false, nullsFirst: false }).limit(2000);
+  const { data: declined, error } = await supabaseAdmin.from('first_monthly_steps')
+    .select('sale_id, result, source, note, done_at').eq('step', 'final').in('result', fm.DECLINED_KEYS)
+    .order('done_at', { ascending: false }).limit(5000);
   if (error) return res.status(500).json({ error: error.message });
-  const rows = data || [];
-  const saleIds = rows.map(r => r.sale_id).filter(Boolean);
+  const steps = (declined || []).filter(d => d.sale_id);
   const saleBy = {};
-  for (let i = 0; i < saleIds.length; i += 100) {
-    const { data: s } = await scopeSales(supabaseAdmin.from('sales').select(SALE_LIST_COLS), access).in('id', saleIds.slice(i, i + 100));
+  for (let i = 0; i < steps.length; i += 100) {
+    const { data: s } = await scopeSales(supabaseAdmin.from('sales').select(SALE_LIST_COLS), access)
+      .in('id', steps.slice(i, i + 100).map(d => d.sale_id)).in('status', CANCELLED);
     (s || []).forEach(x => { saleBy[x.id] = x; });
   }
-  const finalBy = {};
-  const scoped = Object.keys(saleBy);
-  for (let i = 0; i < scoped.length; i += 200) {
-    const { data: st } = await supabaseAdmin.from('first_monthly_steps')
-      .select('sale_id, result, source, note, done_at').eq('step', 'final').in('sale_id', scoped.slice(i, i + 200));
-    (st || []).forEach(x => { finalBy[x.sale_id] = { ...x, result_label: fm.labelOf('final', x.result) }; });
-  }
-  const out = rows
-    // A report row whose policy is cancelled in the CRM is dropped. One that
-    // matches no CRM sale has no status to judge: it stays for those who see it.
-    .filter(r => (r.sale_id && saleBy[r.sale_id] && saleBy[r.sale_id].status === 'closed_won') || (access.seesUnmatched && !r.sale_id))
-    .map(r => ({ ...r, sale: saleBy[r.sale_id] || null, final: finalBy[r.sale_id] || null, from: 'report' }));
-
-  // A policy whose 1st Monthly Status is a DECLINE is behind too, whether or
-  // not the client's report has caught up with it: it is listed here the moment
-  // an agent (or a payment report) sets that status, and leaves when the status
-  // is changed to something else. A policy already on the report is not
-  // repeated, and a cancelled one has nothing left to collect.
-  const onReport = new Set(rows.map(r => r.sale_id).filter(Boolean));
-  const { data: declined } = await supabaseAdmin.from('first_monthly_steps')
-    .select('sale_id, result, source, note, done_at').eq('step', 'final').in('result', fm.DECLINED_KEYS)
-    .order('done_at', { ascending: false }).limit(2000);
-  const extra = (declined || []).filter(d => d.sale_id && !onReport.has(d.sale_id));
-  const extraSales = {};
-  for (let i = 0; i < extra.length; i += 100) {
-    const { data: s } = await scopeSales(supabaseAdmin.from('sales').select(SALE_LIST_COLS), access)
-      .in('id', extra.slice(i, i + 100).map(d => d.sale_id)).eq('status', 'closed_won');
-    (s || []).forEach(x => { extraSales[x.id] = x; });
-  }
-  extra.forEach(d => {
-    const sale = extraSales[d.sale_id];
+  const reasons = Object.fromEntries((await cancelReasons()).map(r => [r.key, r.label]));
+  const out = [];
+  steps.forEach(d => {
+    const sale = saleBy[d.sale_id];
     if (!sale) return;
     out.push({
       sale_id: sale.id, policy_number: sale.policy_number || sale.reference_no, customer_name: sale.customer_name,
-      days_delinquent: null, next_due_date: null, due_amount: null, total_due: null, payments_made: null,
-      payment_method: null, decline_message: null, administrator: null, updated_at: d.done_at,
+      cancel_reason: reasons[sale.cancellation_reason_key] || '',
       sale, final: { ...d, result_label: fm.labelOf('final', d.result) }, from: 'status',
     });
   });
-  const { data: last } = await supabaseAdmin.from('support_report_uploads')
-    .select('uploaded_at, file_name').eq('kind', 'delinquent').is('undone_at', null).order('uploaded_at', { ascending: false }).limit(1);
-  res.json({ rows: out, total: out.length, last_upload: (last || [])[0] || null });
+  res.json({ rows: out, total: out.length });
 }));
 
 // ── GET /support/worklog -- everything done on the desk, one list ───────────

@@ -22,13 +22,13 @@ const KIND_LABEL = { payment: 'Payment Transactions', delinquent: 'Delinquent' }
 // ONE BOX PER REPORT. Each box takes only its own report: the wrong file is
 // refused here with the name of the box it belongs in, and again by the server.
 const BOXES = [
-  { kind: 'payment', title: '1. Payment Transactions report',
+  { kind: 'payment', title: 'Payment Transactions report',
     does: 'Sets each policy\'s 1st Monthly Status (Approved, or the decline reason) and adds the charges to the policy History.',
     cols: 'Has the columns: Approval Status, Decline Reason, Transaction Date.' },
-  { kind: 'delinquent', title: '2. Delinquent report',
-    does: 'Replaces the Delinquent list: customers who are behind, days late and amount due.',
-    cols: 'Has the columns: DAYSDELINQUENT, NextDueDate, Decline Message.' },
 ];
+// The Delinquent report is retired (2026-12-10): the Delinquent tab fills
+// itself from the policy status + the 1st Monthly Status. Its old uploads stay
+// in the history below; a Delinquent file picked here is refused by name.
 const DROP = /cvv|cvc|expir|card\s*number/i;
 
 // Same test the server runs, only to tell the person what they picked.
@@ -75,6 +75,10 @@ export default function ReportFiles({ canUpload }) {
       const kind = guessKind(rows);
       if (!kind) {
         setError('This is not a Payment Transactions or a Delinquent report. It needs a "Policy Number" column and either "Approval Status" or "DAYSDELINQUENT".');
+        return;
+      }
+      if (kind === 'delinquent') {
+        setError(`"${file.name}" is a Delinquent report. That report is no longer uploaded: the Delinquent tab now fills itself from the policy status and the 1st Monthly Status.`);
         return;
       }
       if (kind !== want) {

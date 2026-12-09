@@ -56,7 +56,7 @@ export default function StepDialog({ target, fmCfg, onClose, onSaved }) {
           placeholder="What the customer said." />
       </div>
       {isFinal
-        ? <div className="sx-hint">A declined status also puts this customer on the Delinquent tab. Approved takes them off it.</div>
+        ? <div className="sx-hint">A declined status keeps an active policy on First Monthly, Declined. A cancelled policy with a declined status is on the Delinquent tab.</div>
         : <div className="sx-hint">Pick &quot;Agreed - will pay&quot; and the later follow-ups are marked N/A for this customer.</div>}
     </SxDialog>
   );

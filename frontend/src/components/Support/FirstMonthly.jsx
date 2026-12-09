@@ -9,9 +9,9 @@
 //
 // Tabs: Due today (a call or the status is owed TODAY -- the server decides,
 // utils/firstMonthly.js stepStates) and Approved / Declined / Other / All by
-// the 1st Monthly Status. A declined status also lists the customer on the
-// Delinquent tab -- while the policy is ACTIVE. A cancelled policy with a
-// declined status is on "All" only: nobody should call about it.
+// the 1st Monthly Status. A declined status on an ACTIVE policy is a customer
+// to call: it is on Declined. Once the policy is CANCELLED it leaves Declined
+// (nobody should call about it) and is listed on the Delinquent tab instead.
 //
 // The 1st Monthly Status box prints the day the status was last set or changed
 // under the status itself.
@@ -131,7 +131,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
     ['policy_date', 'Policy date'], ['monthly', '1st Monthly date'], ['phone', 'CLI'], ['customer', 'Customer'],
     ['client', 'Client'], ['policy', 'Policy #'], ['status', 'Status'],
     ...followUps.map((f) => [f.step, f.label]),
-    ['final', '1st Monthly Status'], ['late', 'Days late'], ['calls', 'Follow-up calls'], ['notes', 'Comments'],
+    ['final', '1st Monthly Status'], ['calls', 'Follow-up calls'], ['notes', 'Comments'],
   ];
   const colLabel = Object.fromEntries(COLS);
   const cols = useColumnFilters(loaded, {
@@ -141,7 +141,6 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
     status: (r) => (saleStatus(r.status).tone === 'cancelled' ? 'Cancelled' : 'Open'),
     ...Object.fromEntries(followUps.map((f) => [f.step, (r) => cellText(stepOf(r, f.step))])),
     final: statusCell,
-    late: (r) => (r.delinquent?.days_delinquent != null ? [r.delinquent.days_delinquent, String(r.delinquent.days_delinquent)] : ['', 'Not late']),
     calls: (r) => [r.follow_up_calls || 0, r.follow_up_calls ? String(r.follow_up_calls) : 'None yet'],
     notes: (r) => [r.notes?.last ? 'yes' : '', r.notes?.last ? 'Has a comment' : 'No comment'],
   }, kept.filters);
@@ -153,7 +152,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
     customer: (r) => r.customer_name, client: (r) => r.client_name, policy: (r) => r.policy_number || r.reference_no,
     status: (r) => saleStatus(r.status).label,
     ...Object.fromEntries(stepKeys.map((k) => [k, (r) => cellText(stepOf(r, k))])),
-    late: (r) => r.delinquent?.days_delinquent ?? -1, calls: (r) => r.follow_up_calls || 0, notes: (r) => r.notes?.last?.note,
+    calls: (r) => r.follow_up_calls || 0, notes: (r) => r.notes?.last?.note,
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
 
@@ -170,14 +169,13 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
     `first-monthly_${view}_${data.window.date_from}_${data.window.date_to}.csv`,
     ['Policy date', '1st Monthly date', 'CLI', 'Customer', 'Client', 'Policy #', 'Status',
       ...fuKeys.flatMap((k) => [stepLabel(k), `${stepLabel(k)} by`]),
-      '1st Monthly date Status', 'Status changed on', 'Status by', 'Status from', 'Days delinquent', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
+      '1st Monthly date Status', 'Status changed on', 'Status by', 'Status from', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
     rows.sorted.map((r) => [
       day(r.sale_date), day(r.monthly_date), r.customer_phone, r.customer_name, r.client_name,
       r.policy_number || r.reference_no, saleStatus(r.status).label,
       ...fuKeys.flatMap((k) => [cellText(stepOf(r, k)), stepOf(r, k).agent_name || '']),
       cellText(r.steps.final), r.steps.final.state === 'done' ? dayOfStamp(r.steps.final.done_at) : '', r.steps.final.agent_name || '',
       r.steps.final.state === 'done' ? (r.steps.final.source === 'file' ? 'Uploaded report' : 'Agent') : '',
-      r.delinquent?.days_delinquent ?? '',
       r.follow_up_calls || 0,
       r.last_follow_up ? `${dateTime(r.last_follow_up.created_at)} ${r.last_follow_up.agent_name || ''}: ${r.last_follow_up.note}` : '',
       stepKeys.map((k) => (stepOf(r, k).note ? `${stepLabel(k)}: ${stepOf(r, k).note}` : '')).filter(Boolean).join(' | '),
@@ -186,7 +184,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
   );
 
   const filtered = !!(range.from || range.to);
-  const colCount = 10 + stepKeys.length;
+  const colCount = COLS.length;
 
   return (
     <>
@@ -217,8 +215,8 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
             : 'No policy dates picked: showing first monthlies from a week ago to a week ahead.'}
           {' '}Follow-ups: {followUps.map((f) => f.when).join(', ') || 'none'}. If the customer agrees, the later calls show N/A.
           {canWork ? ' Click a box to log or change it.' : ''}
-          {' '}A declined status also puts the customer on the Delinquent tab, unless the policy is cancelled: a cancelled policy is
-          not on Due today, Declined or Delinquent. The date under a 1st Monthly Status is the day it was last changed.
+          {' '}A declined status on an active policy is on Declined: call them. If the policy is cancelled it is not on Due today or
+          Declined; it moves to the Delinquent tab. The date under a 1st Monthly Status is the day it was last changed.
           {' '}<b>(file)</b> = from the uploaded payment report.
           {' '}Click any column name to filter or sort by it. <b>Follow-up calls</b> = calls you made to the customer.
         </div>
@@ -233,7 +231,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
             <thead>
               <tr>
                 {COLS.map(([k, label]) => (
-                  <PickTh key={k} label={label} k={k} {...th} {...cols.pick(k)} num={k === 'late' || k === 'calls'}
+                  <PickTh key={k} label={label} k={k} {...th} {...cols.pick(k)} num={k === 'calls'}
                     allLabel={k === 'final' ? 'All statuses' : 'All'} />
                 ))}
               </tr>
@@ -288,9 +286,6 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                         </td>
                       );
                     })}
-                    <td className={`num ${r.delinquent ? 'fm-declined' : ''}`} title={r.delinquent ? [r.delinquent.decline_message, r.delinquent.due_amount ? `due ${r.delinquent.due_amount}` : ''].filter(Boolean).join(' - ') : ''}>
-                      {r.delinquent ? <b>{r.delinquent.days_delinquent ?? ''}</b> : ''}
-                    </td>
                     <td className="num nowrap" title={r.last_follow_up ? ['Last follow-up call', r.last_follow_up.agent_name, dateTime(r.last_follow_up.created_at), r.last_follow_up.note].filter(Boolean).join(' - ') : 'No follow-up call logged yet'}>
                       <b>{r.follow_up_calls || 0}</b>
                       {canWork && st.tone !== 'cancelled' && (
