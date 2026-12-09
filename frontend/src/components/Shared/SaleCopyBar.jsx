@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Copy, Check, SlidersHorizontal, Plus, Trash2, X, ChevronUp, ChevronDown } from 'lucide-react';
 import { toast } from 'sonner';
 import client from '../../api/client';
@@ -88,6 +89,16 @@ function CopyPresetManager({ initial, onClose, onSaved }) {
   const [selId, setSelId] = useState(presets[0]?.id);
   const [busy, setBusy] = useState(false);
   const [addKey, setAddKey] = useState('');
+  const listRef = useRef(null);
+  const grew = useRef(false);
+
+  // Escape closes THIS window, not the drawer under it. The drawer listens on
+  // window too, so this one runs in the capture phase and stops the event.
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sel = presets.find(p => p.id === selId) || presets[0];
   const patch = (fn) => setPresets(ps => ps.map(p => p.id === sel.id ? fn({ ...p }) : p));
@@ -100,12 +111,19 @@ function CopyPresetManager({ initial, onClose, onSaved }) {
   const removePreset = (id) => {
     setPresets(ps => { const next = ps.filter(p => p.id !== id); if (selId === id) setSelId(next[0]?.id); return next; });
   };
-  const addField = (k) => { if (!k) return; patch(p => ({ ...p, fields: [...p.fields, k] })); setAddKey(''); };
+  const addField = (k) => { if (!k) return; grew.current = true; patch(p => ({ ...p, fields: [...p.fields, k] })); setAddKey(''); };
   const removeField = (i) => patch(p => ({ ...p, fields: p.fields.filter((_, j) => j !== i) }));
   const moveField = (i, dir) => patch(p => {
     const f = [...p.fields]; const j = i + dir;
     if (j < 0 || j >= f.length) return p; [f[i], f[j]] = [f[j], f[i]]; return { ...p, fields: f };
   });
+
+  // A field is added at the END of the list, so show the end.
+  const fieldCount = sel?.fields.length || 0;
+  useEffect(() => {
+    if (grew.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+    grew.current = false;
+  }, [fieldCount]);
 
   const save = async () => {
     setBusy(true);
@@ -121,24 +139,43 @@ function CopyPresetManager({ initial, onClose, onSaved }) {
     } finally { setBusy(false); }
   };
 
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.5)' }} onClick={onClose}>
-      <div className="rounded-2xl overflow-hidden flex flex-col" style={{ width: 'min(760px, 96vw)', maxHeight: '90vh', background: 'var(--color-bg)', border: '1px solid var(--color-border)' }} onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 py-3" style={{ borderBottom: '1px solid var(--color-border)' }}>
-          <div className="text-base font-bold" style={{ color: 'var(--color-text)' }}>Customize copy buttons</div>
-          <button onClick={onClose}><X size={20} style={{ color: 'var(--color-text-tertiary)' }} /></button>
+  // PORTAL to document.body. Rendered in place, this window sat inside the
+  // drawer panel (which is animated with a transform, so `fixed` meant "fixed to
+  // the drawer") and inside the copy row (which scrolls sideways): it opened
+  // squeezed into the drawer and every scroll fought two other scrollers.
+  //
+  // ONE thing scrolls per column, and the window has a fixed height: the name
+  // row, the "add a field" box, the preview and Save never leave the screen.
+  return createPortal(
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center p-3 sm:p-6" style={{ background: 'rgba(0,0,0,0.55)' }} onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Customize copy buttons"
+        className="rounded-2xl overflow-hidden flex flex-col shadow-2xl"
+        style={{ width: 'min(820px, 100%)', height: 'min(680px, 100%)', background: 'var(--color-bg)', border: '1px solid var(--color-border)' }}
+        onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-5 py-3 flex-shrink-0" style={{ borderBottom: '1px solid var(--color-border)' }}>
+          <div>
+            <div className="text-base font-bold" style={{ color: 'var(--color-text)' }}>Customize copy buttons</div>
+            <div className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>Pick a button, then set the columns it copies, in order.</div>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:opacity-70"><X size={20} style={{ color: 'var(--color-text-tertiary)' }} /></button>
         </div>
 
-        <div className="flex-1 overflow-auto grid" style={{ gridTemplateColumns: '190px 1fr' }}>
+        <div className="flex-1 min-h-0 flex flex-col sm:flex-row">
           {/* preset list */}
-          <div className="p-3 space-y-1.5" style={{ borderRight: '1px solid var(--color-border)' }}>
+          <div className="p-3 space-y-1.5 flex-shrink-0 overflow-y-auto overscroll-contain max-h-[26%] sm:max-h-none sm:w-[200px] border-b sm:border-b-0 sm:border-r"
+            style={{ borderColor: 'var(--color-border)' }}>
             {presets.map(p => (
               <div key={p.id} onClick={() => setSelId(p.id)}
                 className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg cursor-pointer text-sm font-semibold"
-                style={{ background: p.id === sel?.id ? 'var(--color-surface-hover)' : 'transparent', color: 'var(--color-text)' }}>
-                <Copy size={13} style={{ color: 'var(--color-text-tertiary)' }} />
+                style={{
+                  background: p.id === sel?.id ? 'var(--color-surface-hover)' : 'transparent',
+                  color: 'var(--color-text)',
+                  border: `1px solid ${p.id === sel?.id ? 'var(--color-border)' : 'transparent'}`,
+                }}>
+                <Copy size={13} className="flex-shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
                 <span className="flex-1 truncate">{p.name || 'Untitled'}</span>
-                <button onClick={(e) => { e.stopPropagation(); removePreset(p.id); }} title="Delete"><Trash2 size={13} style={{ color: 'var(--color-error-600)' }} /></button>
+                <span className="text-[11px] tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>{p.fields.length}</span>
+                <button onClick={(e) => { e.stopPropagation(); removePreset(p.id); }} title="Delete this button" className="p-1 -m-1"><Trash2 size={13} style={{ color: 'var(--color-error-600)' }} /></button>
               </div>
             ))}
             <button onClick={addPreset} className="w-full mt-1 inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs font-bold"
@@ -146,55 +183,59 @@ function CopyPresetManager({ initial, onClose, onSaved }) {
           </div>
 
           {/* editor for the selected preset */}
-          <div className="p-4">
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3">
             {!sel ? <div className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>Create a copy button to start.</div> : (
-              <div className="space-y-3">
-                <div className="flex gap-2">
-                  <input value={sel.name} onChange={e => patch(p => ({ ...p, name: e.target.value }))} placeholder="Button name (e.g. Silverton)" style={{ ...ctrl, flex: 1 }} />
+              <>
+                <div className="flex gap-2 flex-shrink-0">
+                  <input value={sel.name} onChange={e => patch(p => ({ ...p, name: e.target.value }))} placeholder="Button name (e.g. Silverton)" style={{ ...ctrl, flex: 1, minWidth: 0 }} />
                   <ThemedSelect value={sel.sep} onChange={e => patch(p => ({ ...p, sep: e.target.value }))} style={ctrl} title="How values are joined">
                     {COPY_SEPARATORS.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
                   </ThemedSelect>
                 </div>
 
-                <div>
-                  <div className="text-[11px] font-bold uppercase tracking-wide mb-1.5" style={{ color: 'var(--color-text-tertiary)' }}>Fields in order ({sel.fields.length})</div>
-                  <div className="space-y-1 max-h-[42vh] overflow-auto rounded-xl p-2" style={{ border: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
-                    {sel.fields.length === 0 && <div className="text-xs px-1 py-2" style={{ color: 'var(--color-text-tertiary)' }}>No fields yet — add from the dropdown below.</div>}
-                    {sel.fields.map((k, i) => (
-                      <div key={i} className="flex items-center gap-2 px-2 py-1.5 rounded-lg" style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)' }}>
-                        <span className="text-[11px] sm:text-[10px] font-bold tabular-nums w-6" style={{ color: 'var(--color-text-tertiary)' }}>{i + 1}</span>
-                        <span className="flex-1 text-sm" style={{ color: 'var(--color-text)' }}>{(FIELD_BY_KEY[k] || {}).label || k}</span>
-                        <button onClick={() => moveField(i, -1)} disabled={i === 0} title="Up"><ChevronUp size={15} style={{ color: i === 0 ? 'var(--color-text-tertiary)' : 'var(--color-text-secondary)' }} /></button>
-                        <button onClick={() => moveField(i, 1)} disabled={i === sel.fields.length - 1} title="Down"><ChevronDown size={15} style={{ color: i === sel.fields.length - 1 ? 'var(--color-text-tertiary)' : 'var(--color-text-secondary)' }} /></button>
-                        <button onClick={() => removeField(i)} title="Remove"><X size={15} style={{ color: 'var(--color-error-600)' }} /></button>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex gap-2 mt-2">
-                    <ThemedSelect value={addKey} onChange={e => addField(e.target.value)} style={{ ...ctrl, flex: 1 }}>
-                      <option value="">+ Add a field…</option>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <div className="text-[11px] font-bold uppercase tracking-wide flex-shrink-0" style={{ color: 'var(--color-text-tertiary)' }}>Columns in order ({sel.fields.length})</div>
+                  <div className="flex-1 min-w-0">
+                    <ThemedSelect value={addKey} onChange={e => addField(e.target.value)} style={{ ...ctrl, width: '100%' }}>
+                      <option value="">+ Add a column…</option>
                       {SALE_COPY_FIELDS.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
                     </ThemedSelect>
                   </div>
                 </div>
 
+                {/* the ONLY scroller on this side */}
+                <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1 rounded-xl p-2"
+                  style={{ border: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
+                  {sel.fields.length === 0 && <div className="text-xs px-1 py-2" style={{ color: 'var(--color-text-tertiary)' }}>No columns yet. Add one from the box above.</div>}
+                  {sel.fields.map((k, i) => (
+                    <div key={i} className="flex items-center gap-1 pl-2 pr-1 py-1 rounded-lg" style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)' }}>
+                      <span className="text-[11px] font-bold tabular-nums w-6 flex-shrink-0" style={{ color: 'var(--color-text-tertiary)' }}>{i + 1}</span>
+                      <span className="flex-1 min-w-0 truncate text-sm" style={{ color: k === 'blank' ? 'var(--color-text-tertiary)' : 'var(--color-text)', fontStyle: k === 'blank' ? 'italic' : 'normal' }}>{(FIELD_BY_KEY[k] || {}).label || k}</span>
+                      <button onClick={() => moveField(i, -1)} disabled={i === 0} title="Move up" className="w-7 h-7 inline-flex items-center justify-center rounded-md hover:opacity-70 disabled:opacity-30"><ChevronUp size={16} style={{ color: 'var(--color-text-secondary)' }} /></button>
+                      <button onClick={() => moveField(i, 1)} disabled={i === sel.fields.length - 1} title="Move down" className="w-7 h-7 inline-flex items-center justify-center rounded-md hover:opacity-70 disabled:opacity-30"><ChevronDown size={16} style={{ color: 'var(--color-text-secondary)' }} /></button>
+                      <button onClick={() => removeField(i)} title="Remove" className="w-7 h-7 inline-flex items-center justify-center rounded-md hover:opacity-70"><X size={16} style={{ color: 'var(--color-error-600)' }} /></button>
+                    </div>
+                  ))}
+                </div>
+
                 {/* live preview */}
-                <div>
+                <div className="flex-shrink-0">
                   <div className="text-[11px] font-bold uppercase tracking-wide mb-1" style={{ color: 'var(--color-text-tertiary)' }}>Preview (labels)</div>
                   <div className="text-[11px] p-2 rounded-lg font-mono overflow-x-auto whitespace-nowrap" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}>
                     {sel.fields.map(k => (FIELD_BY_KEY[k] || {}).label || k).join(sel.sep === 'newline' ? '  ↵  ' : '  •  ') || '—'}
                   </div>
                 </div>
-              </div>
+              </>
             )}
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-5 py-3" style={{ borderTop: '1px solid var(--color-border)' }}>
+        <div className="flex items-center justify-end gap-2 px-5 py-3 flex-shrink-0" style={{ borderTop: '1px solid var(--color-border)' }}>
           <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: 'var(--color-surface-hover)', color: 'var(--color-text-secondary)' }}>Cancel</button>
           <button onClick={save} disabled={busy} className="px-4 py-2 rounded-lg text-sm font-bold text-white" style={{ background: 'var(--gradient-sidebar, linear-gradient(135deg,#2563eb,#7c3aed))', opacity: busy ? 0.6 : 1 }}>Save buttons</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
