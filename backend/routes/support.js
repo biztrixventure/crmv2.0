@@ -30,6 +30,7 @@ const { asyncHandler } = require('../middleware/errorHandler');
 const { escapeOrValue, safeUuid } = require('../utils/searchSanitize');
 const { excludePostDate } = require('../utils/postDate');
 const { etDateToUtcStart, etDateToUtcEnd, todayEt } = require('../utils/etUtils');
+const workLog = require('../utils/supportWorkLog');
 const notifications = require('../utils/notificationService');
 const logger = require('../utils/logger');
 const { getConfig, setConfig } = require('../utils/businessConfig');
@@ -1358,6 +1359,39 @@ router.get('/delinquent', gate(async (req, res, access) => {
   const { data: last } = await supabaseAdmin.from('support_report_uploads')
     .select('uploaded_at, file_name').eq('kind', 'delinquent').is('undone_at', null).order('uploaded_at', { ascending: false }).limit(1);
   res.json({ rows: out, total: out.length, last_upload: (last || [])[0] || null });
+}));
+
+// ── GET /support/worklog -- everything done on the desk, one list ───────────
+// When, who, where, what, before -> after, and why. Read from the records each
+// part of the desk already keeps (utils/supportWorkLog.js); nothing is stored
+// for it. An agent gets their OWN work; an admin, compliance or the support
+// manager gets every agent's, for the clients the desk works. Days are US
+// Eastern. No dates = the last 7 days.
+router.get('/worklog', gate(async (req, res, access) => {
+  const today = todayEt();
+  const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+  const picked = ok(req.query.date_from) || ok(req.query.date_to) || req.query.all_dates === '1';
+  const dateFrom = ok(req.query.date_from) ? req.query.date_from : picked ? '2000-01-01' : fm.addDays(today, -6);
+  const dateTo = ok(req.query.date_to) ? req.query.date_to : today;
+  const everyone = access.isViewer && (!access.isAgent || req.query.all === '1');
+  let agentIds = [];
+  if (everyone) { try { agentIds = (await agentRoster()).map(a => a.user_id); } catch (_) { agentIds = []; } }
+  const out = await workLog.workLog({
+    from: etDateToUtcStart(dateFrom), to: etDateToUtcEnd(dateTo),
+    mine: everyone ? null : req.user.id,
+    clients: everyone ? access.clients : null,
+    admin: everyone && access.isReviewer,
+    agentIds,
+    labels: {
+      outcome: Object.fromEntries(OUTCOMES.map(o => [o.key, o.label])),
+      action: Object.fromEntries(ACTIONS.map(a => [a.key, a.label])),
+    },
+  });
+  res.json({
+    range: { date_from: dateFrom, date_to: dateTo }, everyone,
+    rows: out.rows, total: out.rows.length, skipped: out.skipped,
+    kinds: Object.entries(workLog.KINDS).map(([key, k]) => ({ key, label: k.label, area: k.area })),
+  });
 }));
 
 // ── GET /support/reports -- per-agent numbers + the call log ────────────────

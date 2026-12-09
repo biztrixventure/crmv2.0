@@ -1918,3 +1918,27 @@ now stands on the 1st Monthly Status alone, and the rule is stated once:
 - Report upload still works if it is ever used again; nothing was removed.
 - Checked read-only on the live DB (3,406 first-monthly rows, 45 declined, 0
   cancelled among them today). NOT clicked through in a browser.
+
+### Support desk: Work Log (2026-12-09)
+No migration. Tab **Work Log** on the agent desk (beside My Stats) and in
+Support Reports (after Support & Retention): one line per action -- when, who,
+where on the desk, what, before, after, and why (the note typed).
+- **Nothing is stored for it.** `backend/utils/supportWorkLog.js` reads the
+  records each part of the desk already keeps and puts them on one timeline:
+  retention calls, cases (opened / saved / not saved), closer tags and replies,
+  `first_monthly_step_log` (+ steps written before mig 364, which have no log
+  line), `support_notes`, a policy cancelled by an agent (`policy_events`),
+  card views (`sale_card_views`), and for an admin the report uploads and
+  client assignments. A new kind of work = one reader there + a `KINDS` entry.
+- `GET /support/worklog` (behind `gate`): an agent gets their OWN work (plus a
+  closer's reply to a tag they wrote); a viewer gets every agent's, scoped by
+  `access.clients`; upload / assignment lines only for a reviewer. Dates are ET
+  days; none = the last 7 days, `all_dates=1` = everything. A source that
+  fails is named in `skipped` and the rest still answers.
+- UI `components/Support/WorkLog.jsx`: `SxDateRange` asks the server; search
+  and every column header (`useColumnFilters` + `PickTh`) filter the loaded
+  rows. Export only from Support Reports (audited, like the other tabs).
+- "Not Saved" has no timestamp of its own (the case's `updated_at`), and a
+  status written by an uploaded report shows "Uploaded report" as who.
+- Tested 2026-12-09: 9 unit tests + 19 read-only in-process checks on the live
+  DB (666 lines all-time for the admin). NOT clicked through in a browser.

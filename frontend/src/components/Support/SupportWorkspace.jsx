@@ -41,6 +41,7 @@ import PolicyScreen from './PolicyScreen';
 import FirstMonthly from './FirstMonthly';
 import Delinquent from './Delinquent';
 import TaggedClosers from './TaggedClosers';
+import WorkLog from './WorkLog';
 import SupportColorStyle from './supportColors';
 import CancelPolicyDialog from './CancelPolicyDialog';
 import { SortTh, PickTh, useClientSort, useColumnFilters, usePolicyFilters, NONE } from './sxSort';
@@ -59,6 +60,7 @@ const VIEWS = [
   { key: 'saved',     label: 'Saved',       kind: 'cases' },
   { key: 'lost',      label: 'Not Saved',   kind: 'cases' },
   { key: 'tagged',    label: 'Tagged Closers', kind: 'tags' },
+  { key: 'worklog',   label: 'Work Log',    kind: 'log' },
   { key: 'stats',     label: 'My Stats',    kind: 'stats' },
 ];
 const PAGE = 50;
@@ -158,6 +160,7 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
   // First Monthly unmounts while a policy is open; its tab, dates and search
   // wait here so the list comes back as it was left.
   const fmKeep = useRef({});
+  const logKeep = useRef({});                         // same, for the Work Log
   const tagKeep = useRef({});                         // same, for Tagged Closers
   const [cancelFor, setCancelFor] = useState(null);   // the active policy being cancelled
 
@@ -179,7 +182,7 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
 
   const load = useCallback(async () => {
     if (!me) return;
-    if (kind === 'fm' || kind === 'del' || kind === 'tags') return;   // these load themselves
+    if (kind === 'fm' || kind === 'del' || kind === 'tags' || kind === 'log') return;   // these load themselves
     const id = ++reqId.current;
     setLoading(true); setError('');
     const sortParams = serverSort ? { sort: serverSort.key, dir: serverSort.dir } : {};
@@ -262,7 +265,7 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
         {VIEWS.map((v) => (
           <button key={v.key} type="button" role="tab" aria-selected={view === v.key} className="sx-tab" onClick={() => pickView(v.key)}>
             {v.key === 'cancelled' && <Search size={14} />}{v.label}
-            {view === v.key && v.kind !== 'stats' && v.kind !== 'fm' && v.kind !== 'del' && v.kind !== 'tags' && <span className="sx-count">({shownTotal.toLocaleString()})</span>}
+            {view === v.key && v.kind !== 'stats' && v.kind !== 'fm' && v.kind !== 'del' && v.kind !== 'tags' && v.kind !== 'log' && <span className="sx-count">({shownTotal.toLocaleString()})</span>}
           </button>
         ))}
       </div>}
@@ -295,6 +298,8 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
         <Delinquent me={me} canWork={me.can_work} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'tags' ? (
         <TaggedClosers keep={tagKeep.current} everyone={embedded} onOpenSale={(id) => setOpenSale(id)} />
+      ) : kind === 'log' ? (
+        <WorkLog keep={logKeep.current} everyone={embedded} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'stats' ? (
         <StatsView stats={stats} range={range} setRange={setRange} loading={loading} error={error} onRefresh={load} outcomes={me.outcomes} />
       ) : (

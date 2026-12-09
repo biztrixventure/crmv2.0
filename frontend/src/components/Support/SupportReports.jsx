@@ -29,6 +29,7 @@ import FirstMonthly from './FirstMonthly';
 import Delinquent from './Delinquent';
 import ReportFiles from './ReportFiles';
 import ClientPolicies from './ClientPolicies';
+import WorkLog from './WorkLog';
 import SupportWorkspace from './SupportWorkspace';
 import FollowUpSetup from './FollowUpSetup';
 import SupportColorStyle from './supportColors';
@@ -43,6 +44,7 @@ const monthStartIso = () => `${todayIso().slice(0, 8)}01`;
 const TABS = [
   ['report', 'Agent Report'],
   ['calls', 'Support & Retention'],
+  ['worklog', 'Work Log'],
   ['client_policies', 'Client Policies'],
   ['mine', 'In Progress'],
   ['followups', 'Follow-ups'],
@@ -111,6 +113,7 @@ export default function SupportReports() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [openSale, setOpenSale] = useState(null);
+  const logKeep = useRef({});     // the Work Log's dates / search / filters, same reason
   const fmKeep = useRef({});      // First Monthly's tab / dates / search, kept while a policy is open
 
   useEffect(() => {
@@ -135,7 +138,7 @@ export default function SupportReports() {
     if (!me) return;
     setLoading(true); setError('');
     try {
-      if (['colors', 'setup', 'first_monthly', 'delinquent', 'files', 'client_policies', ...DESK_TABS].includes(tab)) return;   // colours came with /me; the others load themselves
+      if (['colors', 'setup', 'worklog', 'first_monthly', 'delinquent', 'files', 'client_policies', ...DESK_TABS].includes(tab)) return;   // colours came with /me; the others load themselves
       if (tab === 'agents') await loadAgents();
       else await loadReport();
     } catch (e) {
@@ -351,6 +354,8 @@ export default function SupportReports() {
           {tab === 'first_monthly' && (
             <FirstMonthly me={me} canWork={false} keep={fmKeep.current} onOpenSale={setOpenSale} onExport={exportCsv} />
           )}
+
+          {tab === 'worklog' && <WorkLog everyone keep={logKeep.current} onOpenSale={setOpenSale} onExport={exportCsv} />}
 
           {tab === 'delinquent' && <Delinquent me={me} onOpenSale={setOpenSale} onExport={exportCsv} />}
 
