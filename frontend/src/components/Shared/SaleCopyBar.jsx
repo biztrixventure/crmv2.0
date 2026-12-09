@@ -28,8 +28,22 @@ export default function SaleCopyBar({ sale, canFinancial, canManage }) {
     .catch(() => setPresets([DEFAULT_PRESET]));
   useEffect(() => { load(); }, []);
 
+  // A list row does not carry everything a sheet asks for (the team lead), so
+  // the single-record read is fetched once when the sale opens -- BEFORE the
+  // click, because the clipboard write must stay inside the click itself.
+  const [extra, setExtra] = useState({});
+  useEffect(() => {
+    setExtra({});
+    if (!sale?.id || sale.team_lead_name !== undefined) return;
+    let off = false;
+    client.get(`sales/${sale.id}`)
+      .then(r => { if (!off && r.data?.sale) setExtra({ team_lead_name: r.data.sale.team_lead_name ?? null }); })
+      .catch(() => { /* the column stays blank */ });
+    return () => { off = true; };
+  }, [sale?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const doCopy = (preset) => {
-    const str = buildCopyString(preset, sale, sale.form_data || {}, canFinancial);
+    const str = buildCopyString(preset, { ...sale, ...extra }, sale.form_data || {}, canFinancial);
     navigator.clipboard?.writeText(str)
       .then(() => {
         setCopiedId(preset.id); setTimeout(() => setCopiedId(null), 1400);

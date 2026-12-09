@@ -27,6 +27,26 @@ const maturityOf = (sale, fd) => {
   d.setFullYear(d.getFullYear() + yrs);
   return d.toISOString().slice(0, 10);
 };
+// ── sheet-style helpers (the TMC sheet, and any other that wants them) ───────
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// 2026-12-09 -> 9-Dec-2026. String arithmetic: new Date('2026-12-09') is UTC
+// midnight and prints as the 8th in any zone west of Greenwich.
+const dmy = (v) => {
+  const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m && MONTHS[+m[2] - 1] ? `${+m[3]}-${MONTHS[+m[2] - 1]}-${m[1]}` : '';
+};
+const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[^0-9.-]/g, '')); return Number.isFinite(n) ? n : null; };
+const usd = (n) => (n == null ? '' : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const monthlyOf = (s, fd) => num(s.monthly_payment ?? gd(fd, 'SaleMonthlyPayment'));
+// How many MONTHS the customer pays for: Payment_Duration "24 Months" -> 24.
+// "Monthly Plan" / "Paid In Full" carry no number -> null (the cells stay blank).
+const payMonthsOf = (fd) => { const m = gd(fd, 'Payment_Duration').match(/(\d+)\s*month/i); return m ? parseInt(m[1], 10) : null; };
+const trimNum = (n) => String(Math.round(n * 100) / 100);
+const clientOf = (s, fd) => s.client_name || gd(fd, 'SaleClient');
+// A sheet says "Closed" for a sale compliance approved; everything else as usual.
+const sheetStatus = (s) => (s.status === 'closed_won' ? 'Closed'
+  : s.status === 'compliance_cancelled' ? 'Cancelled' : (SALE_LABEL[s.status] || s.status || ''));
+
 const nameOf = (sale, fd) => sale.customer_name || [gd(fd, 'FirstName'), gd(fd, 'LastName')].filter(Boolean).join(' ');
 
 // ── the catalog. `fin: true` = only emitted when the viewer has financial access.
@@ -68,6 +88,32 @@ export const SALE_COPY_FIELDS = [
     ? ['Cancelled', String(s.cancellation_date || '').slice(0, 10)].filter(Boolean).join(' ') : '') },
   { key: 'comments',      label: 'Comments',         get: (s) => s.compliance_note || '' },
   { key: 'created',       label: 'Created At',       get: (s) => asDate(s.created_at) },
+  // ── sheet-style columns ───────────────────────────────────────────────────
+  { key: 'sale_date_dmy', label: 'Sale Date (9-Dec-2026)', get: (s, fd) => dmy(s.sale_date || gd(fd, 'SaleDate')) },
+  // The fronter's team lead; with no team, the fronter company's admin. Comes
+  // from GET /sales/:id (`team_lead_name`) -- the list rows do not carry it.
+  { key: 'team_lead',     label: 'Team Lead',        get: (s) => s.team_lead_name || '' },
+  // "Alyson Aw" -> AW, "James Mtm" -> MTM. A one-word client is left as it is.
+  { key: 'project_code',  label: 'Project code (AW / MTM)', get: (s, fd) => {
+    const w = clientOf(s, fd).split(/\s+/).filter(Boolean);
+    return w.length > 1 ? w[w.length - 1].toUpperCase() : (w[0] || '');
+  } },
+  // Client's first word + the plan family before the dash: "Alyson Express".
+  { key: 'call_type',     label: 'Call Type (client + plan family)', get: (s, fd) => {
+    const c = clientOf(s, fd).split(/\s+/).filter(Boolean)[0] || '';
+    const plan = String(s.plan || gd(fd, 'SalePlan'));
+    const fam = plan.includes('-') ? plan.split('-')[0].trim() : '';
+    return [c, fam].filter(Boolean).join(' ');
+  } },
+  { key: 'pay_years',     label: 'Payment years (24 Months = 2)', get: (s, fd) => { const m = payMonthsOf(fd); return m ? trimNum(m / 12) : ''; } },
+  { key: 'monthly_usd',   label: 'Monthly Amount ($)', fin: true, get: (s, fd) => usd(monthlyOf(s, fd)) },
+  { key: 'yearly_usd',    label: 'Yearly Amount ($, monthly x 12)', fin: true, get: (s, fd) => { const m = monthlyOf(s, fd); return m == null ? '' : usd(m * 12); } },
+  { key: 'total_usd',     label: 'Total Amount ($, monthly x months)', fin: true, get: (s, fd) => {
+    const m = monthlyOf(s, fd); const n = payMonthsOf(fd);
+    return m == null || !n ? '' : usd(m * n);
+  } },
+  { key: 'sheet_status',  label: 'Status (Closed / Cancelled)', get: (s) => sheetStatus(s) },
+  { key: 'dp_comment',    label: 'Down payment as "DP$100"', fin: true, get: (s, fd) => { const d = num(s.down_payment ?? gd(fd, 'SaleDownPayment')); return d == null ? '' : `DP$${trimNum(d)}`; } },
   { key: 'blank',         label: '(blank column)',   get: () => '' },
 ];
 

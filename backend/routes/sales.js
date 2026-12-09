@@ -999,6 +999,45 @@ router.get('/:id/group', asyncHandler(async (req, res) => {
   res.json({ sale_group_id: anchor.sale_group_id, siblings: siblings || [] });
 }));
 
+// Who leads the fronter of this sale -- for the sheet copy buttons ("Team Lead").
+// 1. the lead of an active team the fronter is a member of (the sale's company
+//    first); 2. with no team, the fronter company's admin (the oldest active
+//    one). Never the fronter themselves. Any failure answers null: this is a
+//    label on a read, it must not fail the read.
+async function teamLeadName(sale) {
+  try {
+    let leadId = null;
+    if (sale.fronter_id) {
+      const { data: mem } = await supabaseAdmin
+        .from('team_members')
+        .select('teams(company_id, lead_user_id, is_active)')
+        .eq('user_id', sale.fronter_id);
+      const teams = (mem || []).map(m => m.teams).filter(t => t && t.is_active !== false
+        && t.lead_user_id && t.lead_user_id !== sale.fronter_id);
+      const pick = teams.find(t => t.company_id === sale.company_id) || teams[0];
+      leadId = pick?.lead_user_id || null;
+    }
+    if (!leadId && sale.company_id) {
+      const { data: roles } = await supabaseAdmin
+        .from('custom_roles').select('id').eq('level', 'company_admin');
+      const roleIds = (roles || []).map(r => r.id);
+      if (roleIds.length) {
+        const { data: admins } = await supabaseAdmin
+          .from('user_company_roles')
+          .select('user_id')
+          .eq('company_id', sale.company_id).eq('is_active', true)
+          .in('role_id', roleIds)
+          .order('created_at', { ascending: true }).limit(1);
+        leadId = admins?.[0]?.user_id || null;
+      }
+    }
+    if (!leadId) return null;
+    const { data: p } = await supabaseAdmin
+      .from('user_profiles').select('first_name,last_name').eq('user_id', leadId).maybeSingle();
+    return p ? (`${p.first_name || ''} ${p.last_name || ''}`.trim() || null) : null;
+  } catch { return null; }
+}
+
 // ============================================================================
 // GET /sales/:id - Get a single sale
 // ============================================================================
@@ -1051,6 +1090,7 @@ router.get(
         ...sale,
         closer_name:  nameOf(sale.closer_id),
         fronter_name: nameOf(sale.fronter_id),
+        team_lead_name: await teamLeadName(sale),
         // Both shapes on purpose: `companies` is what the list route emits and
         // what some grids read; `company_name` is the flat one the drawer wants.
         companies:    companyRes.data || null,
