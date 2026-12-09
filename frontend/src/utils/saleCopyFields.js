@@ -13,6 +13,8 @@ const SALE_LABEL = {
   closed_won: 'Approved', closed_lost: 'Lost', pending_review: 'In Review', needs_revision: 'Needs Revision',
 };
 
+const CANCELLED = new Set(['cancelled', 'compliance_cancelled']);
+
 // form_data getter: first non-empty of the given keys.
 const gd = (fd, ...keys) => { for (const k of keys) { const v = fd?.[k]; if (v != null && String(v).trim() !== '') return String(v).trim(); } return ''; };
 const asDate = (v) => { if (!v) return ''; const d = new Date(v); return isNaN(d) ? '' : d.toISOString().slice(0, 10); };
@@ -50,6 +52,8 @@ export const SALE_COPY_FIELDS = [
   { key: 'vin',           label: 'VIN',              get: (s, fd) => s.car_vin || gd(fd, 'VIN') },
   { key: 'plan',          label: 'Plan',             get: (s) => s.plan || '' },
   { key: 'plan_duration', label: 'Plan Duration',    get: (s, fd) => gd(fd, 'PlanDuration') },
+  // "24 Months" / "Monthly Plan" / "Paid In Full" -- how the plan is paid.
+  { key: 'payment_duration', label: 'Payment Frequency / Duration', get: (s, fd) => gd(fd, 'Payment_Duration') },
   { key: 'monthly',       label: 'Monthly Amount',   fin: true, get: (s, fd) => s.monthly_payment || gd(fd, 'SaleMonthlyPayment') },
   { key: 'down',          label: 'Down Payment',     fin: true, get: (s, fd) => s.down_payment || gd(fd, 'SaleDownPayment') },
   { key: 'closer',        label: 'Closer Name',      get: (s) => s.closer_name || '' },
@@ -59,6 +63,9 @@ export const SALE_COPY_FIELDS = [
   // a raw uuid in a spreadsheet cell helps nobody.
   { key: 'company',       label: 'Company',          get: (s) => s.company_name || s.companies?.name || '' },
   { key: 'ref',           label: 'Policy / Ref #',   get: (s, fd) => s.policy_number || s.reference_no || gd(fd, 'SaleReferenceNo') },
+  // Blank while the policy is live; "Cancelled <date>" once it is not.
+  { key: 'cancel_status', label: 'Cancellation Status', get: (s) => (CANCELLED.has(s.status)
+    ? ['Cancelled', String(s.cancellation_date || '').slice(0, 10)].filter(Boolean).join(' ') : '') },
   { key: 'comments',      label: 'Comments',         get: (s) => s.compliance_note || '' },
   { key: 'created',       label: 'Created At',       get: (s) => asDate(s.created_at) },
   { key: 'blank',         label: '(blank column)',   get: () => '' },
@@ -108,5 +115,7 @@ export function readPresets(config) {
   if (!Array.isArray(raw) || !raw.length) return [DEFAULT_PRESET];
   return raw
     .filter(p => p && typeof p === 'object' && Array.isArray(p.fields))
-    .map((p, i) => ({ id: p.id || `preset_${i}`, name: p.name || `Copy ${i + 1}`, sep: p.sep || 'tab', fields: p.fields.filter(k => FIELD_BY_KEY[k]) }));
+    // A key this build does not know becomes a BLANK column, never a dropped
+    // one: dropping it shifts every later value one cell left in the sheet.
+    .map((p, i) => ({ id: p.id || `preset_${i}`, name: p.name || `Copy ${i + 1}`, sep: p.sep || 'tab', fields: p.fields.map(k => (FIELD_BY_KEY[k] ? k : 'blank')) }));
 }

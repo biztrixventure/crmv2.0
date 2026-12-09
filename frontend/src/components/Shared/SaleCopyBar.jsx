@@ -30,7 +30,10 @@ export default function SaleCopyBar({ sale, canFinancial, canManage }) {
   const doCopy = (preset) => {
     const str = buildCopyString(preset, sale, sale.form_data || {}, canFinancial);
     navigator.clipboard?.writeText(str)
-      .then(() => { setCopiedId(preset.id); setTimeout(() => setCopiedId(null), 1400); })
+      .then(() => {
+        setCopiedId(preset.id); setTimeout(() => setCopiedId(null), 1400);
+        toast.success(`${preset.name} copied`, { description: `${preset.fields.length} columns. Paste into the first cell of the row.` });
+      })
       .catch(() => toast.error('Clipboard blocked by the browser'));
   };
 
@@ -44,11 +47,12 @@ export default function SaleCopyBar({ sale, canFinancial, canManage }) {
        white-on-surface would be invisible in light mode.
        flex-shrink-0 keeps each button at its natural size so the row scrolls
        instead of squashing every preset into an unreadable sliver. */
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-2 w-full">
+      <span className="text-[11px] font-bold uppercase tracking-wide flex-shrink-0" style={{ color: 'var(--color-text-tertiary)' }}>Copy row</span>
       {list.map(p => (
         <button key={p.id} onClick={() => doCopy(p)}
           title={`Copy ${p.name} — ${p.fields.length} fields (${(COPY_SEPARATORS.find(s => s.key === p.sep) || {}).label || p.sep})`}
-          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl transition-colors text-xs font-bold flex-shrink-0 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-3 h-8 rounded-full transition-colors text-xs font-semibold flex-shrink-0 whitespace-nowrap hover:opacity-80"
           style={{
             backgroundColor: copiedId === p.id
               ? 'color-mix(in srgb, var(--color-success-500) 18%, transparent)'
@@ -56,15 +60,15 @@ export default function SaleCopyBar({ sale, canFinancial, canManage }) {
             color: copiedId === p.id ? 'var(--color-success-700)' : 'var(--color-text)',
             border: '1px solid var(--color-border)',
           }}>
-          {copiedId === p.id ? <Check size={15} /> : <Copy size={15} />}
-          <span className="max-w-[90px] truncate">{p.name}</span>
+          {copiedId === p.id ? <Check size={14} /> : <Copy size={14} style={{ color: 'var(--color-text-tertiary)' }} />}
+          <span className="max-w-[180px] truncate">{copiedId === p.id ? 'Copied' : p.name}</span>
         </button>
       ))}
       {canManage && (
-        <button onClick={() => setEditing(true)} title="Customize copy buttons"
-          className="p-2 rounded-xl transition-colors flex-shrink-0"
-          style={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-          <SlidersHorizontal size={16} style={{ color: 'var(--color-text-secondary)' }} />
+        <button onClick={() => setEditing(true)} title="Add, rename or rearrange the copy buttons" aria-label="Edit copy buttons"
+          className="inline-flex items-center gap-1.5 px-3 h-8 rounded-full transition-colors text-xs font-semibold flex-shrink-0 ml-auto hover:opacity-80"
+          style={{ color: 'var(--color-text-secondary)', border: '1px dashed var(--color-border)' }}>
+          <SlidersHorizontal size={14} /> Edit
         </button>
       )}
       {editing && (
@@ -108,7 +112,7 @@ function CopyPresetManager({ initial, onClose, onSaved }) {
     try {
       const clean = presets
         .filter(p => (p.name || '').trim())
-        .map(p => ({ id: p.id, name: p.name.trim(), sep: p.sep || 'tab', fields: (p.fields || []).filter(k => FIELD_BY_KEY[k]) }));
+        .map(p => ({ id: p.id, name: p.name.trim(), sep: p.sep || 'tab', fields: (p.fields || []).map(k => (FIELD_BY_KEY[k] ? k : 'blank')) }));
       await client.put('business-config', { scope: 'global', key: 'copy_presets.sale', value: clean });
       toast.success('Copy buttons saved');
       onSaved(clean.length ? clean : [DEFAULT_PRESET]);
