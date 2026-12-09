@@ -1943,3 +1943,25 @@ where on the desk, what, before, after, and why (the note typed).
   status written by an uploaded report shows "Uploaded report" as who.
 - Tested 2026-12-09: 9 unit tests + 19 read-only in-process checks on the live
   DB (666 lines all-time for the admin). NOT clicked through in a browser.
+
+### A timeline event names the person who DID it (mig 370, applied 2026-12-09)
+`fn_log_policy_event` credited every status change to
+`COALESCE(compliance_reviewed_by, last_modified_by, ...)`. `compliance_reviewed_by`
+is whoever APPROVED the sale and it stays on the row, so a policy cancelled
+later by a support agent (or by a second compliance user) read as cancelled by
+the approver: all 18 support-desk cancellations said "MIS Compliance".
+- Now the reviewer is the actor only when THIS update stamped the review
+  (`compliance_reviewed_at` / `_by` changed: approve, return). Otherwise it is
+  `last_modified_by`, which `stampActor` sets to the caller on every route.
+- 370 patches that ONE expression in place (a `DO` block doing `replace()` on
+  `pg_get_functiondef`, raising if the text is missing), so the rest of the
+  live function cannot drift from a retyped copy.
+- The 18 past events were re-credited from the sale's own `edit_history` entry
+  (`role='support_agent'`, same request, within 10 s). Originals in
+  `policy_events_backfill_370`.
+- The sale's `edit_history` and `last_modified_by` were always right; only the
+  timeline was wrong. Past cancellations by a second COMPLIANCE user on a sale
+  someone else approved are NOT backfilled.
+- Verified in a rolled-back transaction: cancel by an agent -> the agent;
+  approve by a reviewer -> the reviewer. The Work Log's "Policy cancelled"
+  lines appear because of this (they key on the event's actor).
