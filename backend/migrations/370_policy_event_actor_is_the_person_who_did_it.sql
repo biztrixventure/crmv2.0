@@ -55,3 +55,16 @@ WITH h AS (
   SELECT id, old_actor, editor FROM fix ON CONFLICT (event_id) DO NOTHING RETURNING event_id, new_actor_id
 )
 UPDATE policy_events pe SET actor_id = saved.new_actor_id FROM saved WHERE pe.id = saved.event_id;
+
+-- Every other past cancellation was checked against field_audit_log.changed_by.
+-- One more was wrong (a resell-flow move to compliance_cancelled). By id, never by rule.
+WITH fix AS (
+  SELECT pe.id, pe.actor_id AS old_actor, f.changed_by AS editor FROM policy_events pe
+  JOIN LATERAL (SELECT changed_by FROM field_audit_log f WHERE f.table_name = 'sales' AND f.record_id = pe.sale_id
+                 AND f.changes ? 'status' AND abs(extract(epoch FROM (f.changed_at - pe.created_at))) < 5 LIMIT 1) f ON true
+  WHERE pe.id = '471e4ea7-04b7-40b6-a657-72362c078a0a' AND f.changed_by IS NOT NULL AND f.changed_by IS DISTINCT FROM pe.actor_id
+), saved AS (
+  INSERT INTO policy_events_backfill_370 (event_id, old_actor_id, new_actor_id)
+  SELECT id, old_actor, editor FROM fix ON CONFLICT (event_id) DO NOTHING RETURNING event_id, new_actor_id
+)
+UPDATE policy_events pe SET actor_id = saved.new_actor_id FROM saved WHERE pe.id = saved.event_id;

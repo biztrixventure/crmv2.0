@@ -1960,8 +1960,13 @@ the approver: all 18 support-desk cancellations said "MIS Compliance".
   (`role='support_agent'`, same request, within 10 s). Originals in
   `policy_events_backfill_370`.
 - The sale's `edit_history` and `last_modified_by` were always right; only the
-  timeline was wrong. Past cancellations by a second COMPLIANCE user on a sale
-  someone else approved are NOT backfilled.
+  timeline was wrong. Every other past cancellation was then checked against
+  `field_audit_log.changed_by` (same second): all 45 compliance ones were
+  already right, and ONE more was wrong (a resell-flow move to
+  `compliance_cancelled`), fixed by id into the same backup table -- 19 rows.
+  `approved` events are NOT comparable that way: the approve routes do not
+  stamp `last_modified_by`, so the audit log names a stale editor there and
+  the reviewer stamp is the truth.
 - Verified in a rolled-back transaction: cancel by an agent -> the agent;
   approve by a reviewer -> the reviewer. The Work Log's "Policy cancelled"
   lines appear because of this (they key on the event's actor).
