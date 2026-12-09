@@ -17,6 +17,15 @@ export const day = (v) => {
   return m ? `${m[2]}/${m[3]}/${m[1]}` : String(v);
 };
 
+// The DAY of a timestamp, in US Eastern (a status changed at 9pm ET must not
+// print tomorrow's date). For a bare 'YYYY-MM-DD' use day().
+export const dayOfStamp = (v) => {
+  if (!v) return '';
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { timeZone: ET, month: '2-digit', day: '2-digit', year: 'numeric' });
+};
+
 export const dateTime = (v) => {
   if (!v) return '';
   const d = new Date(v);

@@ -240,7 +240,15 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
         source: d ? (d.source || 'agent') : null,
       };
     });
-    return { ...r, steps, needs_action: needsAction(states), group: finalGroup(done.final?.result) };
+    // A CANCELLED policy with a declined first monthly is nobody's call: there
+    // is no policy left to collect for. It keeps its line on "All" (the sheet's
+    // record) and leaves the Declined tab, the same rule that keeps it off the
+    // Delinquent list. Approved / Other are records, not call lists: unchanged.
+    const group = finalGroup(done.final?.result);
+    return {
+      ...r, steps, needs_action: needsAction(states),
+      group: group === 'declined' && CANCELLED.includes(r.status) ? null : group,
+    };
   });
 }
 

@@ -1889,3 +1889,32 @@ usual boxes. No = nothing more is asked and the sale goes with the mode alone.
 - Tested 2026-12-09: 32 unit tests + 15 in-process checks on the live DB on one
   sale (cleaned up, 5 rows before and after). The live setting was read, never
   written. NOT clicked through in a browser.
+
+### Delinquent = policy ACTIVE and payment NOT received (2026-12-09)
+No migration. The operator stopped uploading the Delinquent report, so the tab
+now stands on the 1st Monthly Status alone, and the rule is stated once:
+
+| policy | first monthly | where |
+|---|---|---|
+| active | received | nowhere to call (First Monthly -> Approved) |
+| active | NOT received | **Delinquent** + First Monthly -> Declined: call |
+| cancelled | received | Cancelled list only |
+| cancelled | NOT received | Cancelled list only: **nobody calls** |
+
+- `GET /support/delinquent` drops a REPORT row whose CRM sale is not
+  `closed_won` (10 of the 50 current report rows on the day). Status rows were
+  already active-only. A report row that matches no CRM sale has no status to
+  judge and still shows to those who see unmatched rows.
+- `listFirstMonthly`: a cancelled policy with a declined status has
+  `group: null` -- it is on "All" only, not on the Declined tab. Approved /
+  Other are records, not call lists, and keep their cancelled rows. Due today
+  never held a cancelled policy (`stepStates` makes every open step N/A).
+- **The status prints the day it was last changed** (`first_monthly_steps.
+  done_at`, rewritten by every agent edit and every report write that changes
+  it): under the status on First Monthly, beside it on Delinquent, and a
+  "Status changed on" CSV column in both. `dayOfStamp()` in `supportFormat.js`
+  prints a TIMESTAMP's day in US Eastern; `day()` is for a bare date only.
+  The full old -> new trail is still the policy History (mig 364 log).
+- Report upload still works if it is ever used again; nothing was removed.
+- Checked read-only on the live DB (3,406 first-monthly rows, 45 declined, 0
+  cancelled among them today). NOT clicked through in a browser.

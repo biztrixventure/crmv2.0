@@ -1,14 +1,17 @@
 // ============================================================================
-// Delinquent -- policies that are behind on payment (mig 361).
+// Delinquent -- ACTIVE policies whose payment is not received (mig 361).
 //
-// The list is the client's latest Delinquent report, matched to CRM sales by
-// Policy Number. Nobody types it: an admin, compliance or the support manager
-// uploads the report (Support Reports -> Report Files) and it replaces the
-// previous list, so a customer who has paid drops off on the next upload.
+// The rule: policy active AND payment not received. A cancelled policy is
+// never here -- there is nothing left to collect, so nobody should call.
 //
-// A policy whose 1st Monthly Status is a DECLINE is listed too, without
-// waiting for the report: the row is marked "status" and has no days / amounts.
-// Changing that status to Approved (here, or on First Monthly) takes it off.
+// A policy whose 1st Monthly Status is a DECLINE is listed without any report:
+// the row is marked "status" and has no days / amounts. Changing that status
+// to Approved (here, or on First Monthly) takes it off, and so does cancelling
+// the policy. The status prints the day it was last changed.
+//
+// When the client's Delinquent report IS uploaded (Support Reports -> Report
+// Files) its policies are listed too, matched by Policy Number, and it
+// replaces the previous report's list.
 //
 // An agent sees their own clients' policies. Click the customer to open the
 // policy and log the call; click the status to change it (canWork).
@@ -17,7 +20,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Download } from 'lucide-react';
 import client from '../../api/client';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
-import { day, dateTime, money, errText } from './supportFormat';
+import { day, dateTime, dayOfStamp, money, errText } from './supportFormat';
 import { fmTone } from './fmTone';
 import StepDialog from './StepDialog';
 
@@ -69,16 +72,16 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
 
   const exportRows = () => onExport(
     'delinquent.csv',
-    ['Policy #', 'Customer', 'CLI', 'Client', 'Days delinquent', 'Next due date', 'Current due', 'Total due', 'Payments made', 'Payment method', 'Decline message', 'Administrator', '1st Monthly Status', 'Listed because'],
+    ['Policy #', 'Customer', 'CLI', 'Client', 'Days delinquent', 'Next due date', 'Current due', 'Total due', 'Payments made', 'Payment method', 'Decline message', 'Administrator', '1st Monthly Status', 'Status changed on', 'Listed because'],
     rows.sorted.map((r) => [r.policy_number, name(r), r.sale?.customer_phone || '', r.sale?.client_name || '', r.days_delinquent ?? '', day(r.next_due_date),
-      r.due_amount ?? '', r.total_due ?? '', r.payments_made ?? '', r.payment_method, r.decline_message, r.administrator, r.final?.result_label || '', r.from === 'status' ? '1st Monthly Status is declined' : 'Delinquent report']),
+      r.due_amount ?? '', r.total_due ?? '', r.payments_made ?? '', r.payment_method, r.decline_message, r.administrator, r.final?.result_label || '', dayOfStamp(r.final?.done_at), r.from === 'status' ? '1st Monthly Status is declined' : 'Delinquent report']),
   );
 
   return (
     <>
       <div className="sx-searchbar">
         <b>Delinquent{data ? ` (${data.total})` : ''}</b>
-        <span>{data?.last_upload ? `From the report uploaded ${dateTime(data.last_upload.uploaded_at)}` : 'No delinquent report has been uploaded yet.'}</span>
+        <span>{data?.last_upload ? `Includes the report uploaded ${dateTime(data.last_upload.uploaded_at)}` : 'From the 1st Monthly Status. No delinquent report is uploaded.'}</span>
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
         {onExport && data && (
           <button type="button" className="sx-btn" disabled={!rows.sorted.length} onClick={exportRows}><Download size={14} /> Export</button>
@@ -87,8 +90,9 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
       <div className="sx-body" style={{ paddingTop: 8 }}>
         {error && <div className="sx-note bad">{error}</div>}
         <div className="sx-hint" style={{ marginBottom: 6 }}>
-          These customers are behind on their payment: everyone on the client&apos;s latest Delinquent report, plus every policy whose
-          1st Monthly Status is a decline (marked <b>status</b>).{canWork ? ' Click a status to change it; Approved takes a status row off this list.' : ''}
+          Active policies whose payment is not received: every active policy whose 1st Monthly Status is a decline (marked <b>status</b>),
+          plus the client&apos;s Delinquent report when one is uploaded. A cancelled policy is never listed here.
+          The date beside a status is the day it was last changed.{canWork ? ' Click a status to change it; Approved takes a status row off this list.' : ''}
         </div>
         {cols.active.length > 0 && (
           <div className="sx-note" style={{ marginBottom: 6 }}>
@@ -137,6 +141,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
                       )
                       : (r.final?.result_label || '')}
                     {r.final?.source === 'file' && <span className="fm-file"> (file)</span>}
+                    {r.final?.done_at && <span className="fm-file" title="The day this status was last set or changed"> {dayOfStamp(r.final.done_at)}</span>}
                   </td>
                   <td className="nowrap">{r.from === 'status' ? 'status' : 'report'}</td>
                 </tr>

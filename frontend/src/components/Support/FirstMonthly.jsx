@@ -10,7 +10,11 @@
 // Tabs: Due today (a call or the status is owed TODAY -- the server decides,
 // utils/firstMonthly.js stepStates) and Approved / Declined / Other / All by
 // the 1st Monthly Status. A declined status also lists the customer on the
-// Delinquent tab.
+// Delinquent tab -- while the policy is ACTIVE. A cancelled policy with a
+// declined status is on "All" only: nobody should call about it.
+//
+// The 1st Monthly Status box prints the day the status was last set or changed
+// under the status itself.
 //
 // The date filter (one calendar, SxDateRange) bounds the POLICY date. With no
 // dates picked, the list is the working window: first monthlies from a week
@@ -44,7 +48,7 @@ import NoteDialog from './NoteDialog';
 import MonthlyDateDialog from './MonthlyDateDialog';
 import SxDateRange from './SxDateRange';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
-import { day, dateTime, saleStatus, errText } from './supportFormat';
+import { day, dateTime, dayOfStamp, saleStatus, errText } from './supportFormat';
 import { fmTone } from './fmTone';
 
 const VIEWS = [['due', 'Due today'], ['approved', 'Approved'], ['declined', 'Declined'], ['other', 'Other'], ['all', 'All']];
@@ -166,12 +170,12 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
     `first-monthly_${view}_${data.window.date_from}_${data.window.date_to}.csv`,
     ['Policy date', '1st Monthly date', 'CLI', 'Customer', 'Client', 'Policy #', 'Status',
       ...fuKeys.flatMap((k) => [stepLabel(k), `${stepLabel(k)} by`]),
-      '1st Monthly date Status', 'Status by', 'Status from', 'Days delinquent', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
+      '1st Monthly date Status', 'Status changed on', 'Status by', 'Status from', 'Days delinquent', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
     rows.sorted.map((r) => [
       day(r.sale_date), day(r.monthly_date), r.customer_phone, r.customer_name, r.client_name,
       r.policy_number || r.reference_no, saleStatus(r.status).label,
       ...fuKeys.flatMap((k) => [cellText(stepOf(r, k)), stepOf(r, k).agent_name || '']),
-      cellText(r.steps.final), r.steps.final.agent_name || '',
+      cellText(r.steps.final), r.steps.final.state === 'done' ? dayOfStamp(r.steps.final.done_at) : '', r.steps.final.agent_name || '',
       r.steps.final.state === 'done' ? (r.steps.final.source === 'file' ? 'Uploaded report' : 'Agent') : '',
       r.delinquent?.days_delinquent ?? '',
       r.follow_up_calls || 0,
@@ -213,7 +217,9 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
             : 'No policy dates picked: showing first monthlies from a week ago to a week ahead.'}
           {' '}Follow-ups: {followUps.map((f) => f.when).join(', ') || 'none'}. If the customer agrees, the later calls show N/A.
           {canWork ? ' Click a box to log or change it.' : ''}
-          {' '}A declined status also puts the customer on the Delinquent tab. <b>(file)</b> = from the uploaded payment report.
+          {' '}A declined status also puts the customer on the Delinquent tab, unless the policy is cancelled: a cancelled policy is
+          not on Due today, Declined or Delinquent. The date under a 1st Monthly Status is the day it was last changed.
+          {' '}<b>(file)</b> = from the uploaded payment report.
           {' '}Click any column name to filter or sort by it. <b>Follow-up calls</b> = calls you made to the customer.
         </div>
         {cols.active.length > 0 && (
@@ -276,6 +282,9 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                             ? <button type="button" className="fm-btn" onClick={() => openStep(r, k)}>{cellText(s)}</button>
                             : cellText(s)}
                           {fromFile && <span className="fm-file"> (file)</span>}
+                          {k === 'final' && s.state === 'done' && s.done_at && (
+                            <div className="fm-file" title="The day this status was last set or changed">{dayOfStamp(s.done_at)}</div>
+                          )}
                         </td>
                       );
                     })}

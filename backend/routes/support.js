@@ -1297,7 +1297,12 @@ router.post('/report-uploads/:id/undo', gate(async (req, res, access) => {
   }
 }));
 
-// GET /support/delinquent -- policies that are behind, per the latest report.
+// GET /support/delinquent -- ACTIVE policies whose payment is not received.
+// The rule (2026-12-09): policy active AND payment not received. A cancelled
+// policy is never listed, whatever its payment says -- there is nothing left
+// to collect and nobody should call about it. Two sources feed it: the
+// client's latest Delinquent report (when one is uploaded) and a declined 1st
+// Monthly Status, which needs no report at all.
 // An agent gets their clients' only; a row whose policy number is not in the
 // CRM has no client, so only someone who sees every client is shown it.
 router.get('/delinquent', gate(async (req, res, access) => {
@@ -1315,11 +1320,13 @@ router.get('/delinquent', gate(async (req, res, access) => {
   const scoped = Object.keys(saleBy);
   for (let i = 0; i < scoped.length; i += 200) {
     const { data: st } = await supabaseAdmin.from('first_monthly_steps')
-      .select('sale_id, result, source, note').eq('step', 'final').in('sale_id', scoped.slice(i, i + 200));
+      .select('sale_id, result, source, note, done_at').eq('step', 'final').in('sale_id', scoped.slice(i, i + 200));
     (st || []).forEach(x => { finalBy[x.sale_id] = { ...x, result_label: fm.labelOf('final', x.result) }; });
   }
   const out = rows
-    .filter(r => (r.sale_id && saleBy[r.sale_id]) || (access.seesUnmatched && !r.sale_id))
+    // A report row whose policy is cancelled in the CRM is dropped. One that
+    // matches no CRM sale has no status to judge: it stays for those who see it.
+    .filter(r => (r.sale_id && saleBy[r.sale_id] && saleBy[r.sale_id].status === 'closed_won') || (access.seesUnmatched && !r.sale_id))
     .map(r => ({ ...r, sale: saleBy[r.sale_id] || null, final: finalBy[r.sale_id] || null, from: 'report' }));
 
   // A policy whose 1st Monthly Status is a DECLINE is behind too, whether or
