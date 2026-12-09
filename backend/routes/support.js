@@ -77,10 +77,24 @@ const DEFAULT_COLORS = {
     agreed: '#8fe6d3', callback: '#b9c2ff', spoke: '#ffe75e', payment_issue: '#ffb561',
     no_answer: '#cdd3da', voicemail: '#deb0f7', refused: '#ff9c9c', wrong_number: '#d8ae88', other: '',
   },
+  // Work Log rows, one per KIND of action (utils/supportWorkLog.js KINDS).
+  // Every kind has a key here -- '' = no colour -- so a new kind is settable
+  // from the Colours screen the day it is added.
+  worklog: {
+    ...Object.fromEntries(Object.keys(require('../utils/supportWorkLog').KINDS).map(k => [k, ''])),
+    fm_followup: '#ffe75e', follow_up_call: '#ffe75e',      // yellow
+    policy_cancel: '#ff8a8a',                               // red
+    tag: '#9cc9ff', tag_done: '#9cc9ff',                    // blue
+    case_opened: '#ffb561',                                 // orange
+    comment: '#ffb3d9', policy_update: '#ffb3d9',           // pink
+    case_saved: '#8ee6a8',                                  // green
+    case_lost: '#d4a8f7',                                   // purple
+    call: '#cdd3da',                                        // grey
+  },
 };
 const HEX = /^#[0-9a-f]{6}$/;
 const cleanColors = (raw) => {
-  const out = { status: { ...DEFAULT_COLORS.status }, outcomes: { ...DEFAULT_COLORS.outcomes } };
+  const out = { status: { ...DEFAULT_COLORS.status }, outcomes: { ...DEFAULT_COLORS.outcomes }, worklog: { ...DEFAULT_COLORS.worklog } };
   const pick = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : null);
   for (const k of Object.keys(out.status)) {
     const v = pick(raw?.status?.[k]);
@@ -89,6 +103,10 @@ const cleanColors = (raw) => {
   for (const k of Object.keys(out.outcomes)) {
     const v = pick(raw?.outcomes?.[k]);
     if (v === '' || (v && HEX.test(v))) out.outcomes[k] = v;
+  }
+  for (const k of Object.keys(out.worklog)) {
+    const v = pick(raw?.worklog?.[k]);
+    if (v === '' || (v && HEX.test(v))) out.worklog[k] = v;
   }
   return out;
 };
@@ -322,6 +340,8 @@ router.get('/me', gate(async (req, res, access) => {
     },
     colors: await loadColors(),
     default_colors: DEFAULT_COLORS,
+    // The Work Log's kinds of action, for the Colours screen.
+    work_log_kinds: Object.entries(workLog.KINDS).map(([key, k]) => ({ key, label: k.label, area: k.area })),
   });
 }));
 
@@ -342,7 +362,7 @@ router.put('/colors', gate(async (req, res, access) => {
     const x = String(v ?? '').trim().toLowerCase();
     if (!(HEX.test(x) || (allowEmpty && x === ''))) bad.push(k);
   });
-  check('status', false); check('outcomes', true);
+  check('status', false); check('outcomes', true); check('worklog', true);
   if (bad.length) return res.status(400).json({ error: `Not a colour: ${bad.join(', ')}` });
   const colors = cleanColors(req.body);
   await setConfig('global', 'support.colors', colors, req.user.id);

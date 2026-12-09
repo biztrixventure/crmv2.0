@@ -10,6 +10,7 @@
 //   cs-<case status>      the status pill and the Retention box
 //   sx-tone-saved         a Saved case's row      (lighter mix of its colour)
 //   sx-tone-progress      an In Progress row with no outcome colour
+//   sx-wl-<kind>          a Work Log row, by the kind of action
 //
 // Text flips to white on a dark colour, so an admin cannot pick an unreadable
 // combination.
@@ -42,6 +43,13 @@ export const buildColorCss = (colors) => {
     out.push(`.sx-grid tbody tr.sx-oc-${k} .sx-link{color:${ink}}`);
     out.push(`.sx-swatch i.sx-oc-${k}{background:${c}}`);
     out.push(`.sx select.sx-oc-${k}{background-color:${c};color:${ink}}`);
+  });
+  Object.entries(colors.worklog || {}).forEach(([k, c]) => {
+    if (!HEX.test(c) || !/^[a-z0-9_]+$/.test(k)) return;
+    const ink = inkFor(c);
+    out.push(`.sx-grid tbody tr.sx-wl-${k} td{background:${c};color:${ink}}`);
+    out.push(`.sx-grid tbody tr.sx-wl-${k} .sx-link{color:${ink}}`);
+    out.push(`.sx-swatch i.sx-wl-${k}{background:${c}}`);
   });
   Object.entries(colors.status || {}).forEach(([k, c]) => {
     if (!HEX.test(c) || !/^[a-z]+$/.test(k)) return;

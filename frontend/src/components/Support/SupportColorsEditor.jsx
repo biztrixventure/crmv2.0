@@ -8,7 +8,8 @@
 // the convenient way to send them.
 //
 // An outcome may have NO colour (its rows stay white, or take the In Progress
-// colour); a status always has one.
+// colour); a status always has one. A Work Log action may have none too.
+// `me.colors.worklog` is absent on a backend older than this screen: {} then.
 // ============================================================================
 import { useState } from 'react';
 import { Save, RotateCcw } from 'lucide-react';
@@ -40,22 +41,24 @@ function ColorRow({ id, label, value, canClear, onChange }) {
 }
 
 export default function SupportColorsEditor({ me, onSaved }) {
-  const [draft, setDraft] = useState(() => ({ status: { ...me.colors.status }, outcomes: { ...me.colors.outcomes } }));
+  const shape = (c) => ({ status: { ...c.status }, outcomes: { ...c.outcomes }, worklog: { ...(c.worklog || {}) } });
+  const [draft, setDraft] = useState(() => shape(me.colors));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [flash, setFlash] = useState('');
 
   const set = (group, key, v) => { setFlash(''); setDraft((d) => ({ ...d, [group]: { ...d[group], [key]: v } })); };
-  const dirty = JSON.stringify(draft) !== JSON.stringify({ status: me.colors.status, outcomes: me.colors.outcomes });
+  const dirty = JSON.stringify(draft) !== JSON.stringify(shape(me.colors));
   const valid = Object.values(draft.status).every((v) => HEX.test(v))
-    && Object.values(draft.outcomes).every((v) => v === '' || HEX.test(v));
+    && Object.values(draft.outcomes).every((v) => v === '' || HEX.test(v))
+    && Object.values(draft.worklog).every((v) => v === '' || HEX.test(v));
 
   const send = async (body, okText) => {
     setBusy(true); setError(''); setFlash('');
     try {
       const r = await client.put('support/colors', body);
       const colors = r.data.colors;
-      setDraft({ status: { ...colors.status }, outcomes: { ...colors.outcomes } });
+      setDraft(shape(colors));
       onSaved(colors);
       setFlash(okText);
     } catch (e) {
@@ -93,13 +96,27 @@ export default function SupportColorsEditor({ me, onSaved }) {
         </div>
       </fieldset>
 
+      {(me.work_log_kinds || []).length > 0 && (
+        <fieldset className="sx-group" style={{ marginBottom: 10 }}>
+          <legend>Work Log (the row colour, by the Action)</legend>
+          <div className="sx-colors">
+            {me.work_log_kinds.map((k) => (
+              <ColorRow key={k.key} id={`sc-wl-${k.key}`} label={k.label} canClear value={draft.worklog[k.key] ?? ''} onChange={(v) => set('worklog', k.key, v)} />
+            ))}
+          </div>
+          <div className="sx-hint" style={{ marginTop: 6 }}>
+            Each line of the Work Log takes the colour of what was done. An action with no colour stays white.
+          </div>
+        </fieldset>
+      )}
+
       <div className="sx-searchbar" style={{ padding: 0, border: 'none', background: 'none' }}>
         <button type="button" className="sx-btn sx-btn-go" disabled={busy || !dirty || !valid}
           onClick={() => send(draft, 'Colours saved.')}>
           <Save size={14} /> {busy ? 'Saving...' : 'Save Colours'}
         </button>
         <button type="button" className="sx-btn" disabled={busy || !dirty}
-          onClick={() => { setFlash(''); setError(''); setDraft({ status: { ...me.colors.status }, outcomes: { ...me.colors.outcomes } }); }}>
+          onClick={() => { setFlash(''); setError(''); setDraft(shape(me.colors)); }}>
           Undo changes
         </button>
         <button type="button" className="sx-btn" disabled={busy}
