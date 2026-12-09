@@ -1364,23 +1364,25 @@ router.get('/delinquent', gate(async (req, res, access) => {
 // ── GET /support/worklog -- everything done on the desk, one list ───────────
 // When, who, where, what, before -> after, and why. Read from the records each
 // part of the desk already keeps (utils/supportWorkLog.js); nothing is stored
-// for it. An agent gets their OWN work; an admin, compliance or the support
-// manager gets every agent's, for the clients the desk works. Days are US
-// Eastern. No dates = the last 7 days.
+// for it. EVERYONE on the desk sees every agent's work (2026-12-09: agents
+// asked to see each other's), scoped by the caller's clients: an agent's own
+// ticked clients, an admin's the clients the desk works. Report uploads and
+// client assignments stay with reviewers. Days are US Eastern. No dates = the
+// last 7 days.
 router.get('/worklog', gate(async (req, res, access) => {
   const today = todayEt();
   const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
   const picked = ok(req.query.date_from) || ok(req.query.date_to) || req.query.all_dates === '1';
   const dateFrom = ok(req.query.date_from) ? req.query.date_from : picked ? '2000-01-01' : fm.addDays(today, -6);
   const dateTo = ok(req.query.date_to) ? req.query.date_to : today;
-  const everyone = access.isViewer && (!access.isAgent || req.query.all === '1');
+  const everyone = true;
   let agentIds = [];
-  if (everyone) { try { agentIds = (await agentRoster()).map(a => a.user_id); } catch (_) { agentIds = []; } }
+  try { agentIds = (await agentRoster()).map(a => a.user_id); } catch (_) { agentIds = []; }
   const out = await workLog.workLog({
     from: etDateToUtcStart(dateFrom), to: etDateToUtcEnd(dateTo),
-    mine: everyone ? null : req.user.id,
-    clients: everyone ? access.clients : null,
-    admin: everyone && access.isReviewer,
+    mine: null,
+    clients: access.clients || [],
+    admin: access.isReviewer,
     agentIds,
     labels: {
       outcome: Object.fromEntries(OUTCOMES.map(o => [o.key, o.label])),

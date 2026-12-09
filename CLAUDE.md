@@ -1930,9 +1930,10 @@ where on the desk, what, before, after, and why (the note typed).
   line), `support_notes`, a policy cancelled by an agent (`policy_events`),
   card views (`sale_card_views`), and for an admin the report uploads and
   client assignments. A new kind of work = one reader there + a `KINDS` entry.
-- `GET /support/worklog` (behind `gate`): an agent gets their OWN work (plus a
-  closer's reply to a tag they wrote); a viewer gets every agent's, scoped by
-  `access.clients`; upload / assignment lines only for a reviewer. Dates are ET
+- `GET /support/worklog` (behind `gate`): EVERYONE on the desk gets every
+  agent's work (operator's call, same day -- the first build showed an agent
+  only their own), scoped by `access.clients` (an agent's own ticked clients;
+  none = empty); upload / assignment lines only for a reviewer. Dates are ET
   days; none = the last 7 days, `all_dates=1` = everything. A source that
   fails is named in `skipped` and the rest still answers.
 - UI `components/Support/WorkLog.jsx`: `SxDateRange` asks the server; search
