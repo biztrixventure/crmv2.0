@@ -2029,3 +2029,15 @@ policy ACTIVE and payment NOT received"); the operator chose it explicitly
   cancelled declined row).
 - On the day it shipped: 45 declined statuses, all on active policies, so the
   Delinquent tab opened EMPTY. That is the rule, not a fault.
+
+### Support agents get Customer Lookup (2026-12-10)
+No migration. `/api/customer-lookup` is in `SUPPORT_AGENT_APIS` (the fence), and
+`SupportShell` shows a **Customer Lookup** button beside My Desk when
+`GET /customer-lookup/my-access` answers `any:true` -- the same per-user gate
+and the same lazy `CustomerLookupPanel` as StaffShell / ManagerShell. The view
+re-checks the gate. The panel keeps the CRM's theme look on its own surface; it
+is NOT restyled into the classic `.sx` desk.
+- `customer_lookup.default_access` was people+vehicles+VIN ON for everyone on
+  this day (the "all-off" note above is stale), so all 3 active support agents
+  got the tool with no per-user row. One agent is shut out with an explicit
+  `false` row in User Control Center -> Customer Lookup.
