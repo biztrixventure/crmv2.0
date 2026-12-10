@@ -2410,7 +2410,12 @@ async function complianceUpdateSale({ id, body: reqBody = {}, userId, historyRol
   // Notify managers
   const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(userId);
   const editorName = authUser?.user?.user_metadata?.first_name || authUser?.user?.email || editorLabel;
-  notifications.onComplianceUpdate({ sale: updated, editorName, reason }).catch(() => {});
+  notifications.onComplianceUpdate({
+    sale: updated, editorName, reason,
+    // Who did it and what the status was: a status change is also told to
+    // compliance, superadmins, the support desk and the sale's own people.
+    actorId: userId, actorDept: editorLabel, fromStatus: existing.status,
+  }).catch(() => {});
 
   return res.json({ sale: updated });
 }

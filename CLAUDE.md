@@ -2077,6 +2077,17 @@ records who and why. Button **Reset Support Work** on the policy toolbar
 (`work.can_reset`), reason asked in a prompt. This is the one place logged
 retention work is deleted.
 
+### A sale's status change is told to everyone concerned (2026-12-11)
+No migration. `onComplianceUpdate` (fired by `complianceUpdateSale`, so both
+compliance's single-sale update and the support desk's cancel) now takes
+`actorId` / `actorDept` / `fromStatus`. When the STATUS changed, the
+`compliance_updated` notification also goes to every compliance_manager, every
+superadmin, the support agents holding the sale's client, the support managers,
+and the sale's closer + fronter (`statusChangeAudience`). One row per person,
+never to the actor. An edit that does not change the status still goes to the
+company's managers only. NOT wired: `POST /compliance/sales/bulk-status` (a
+bulk run would ring everyone once per sale).
+
 ### Compliance Sales: the support desk's result is a filter and a badge (2026-12-10)
 No migration. `GET /compliance/sales` takes `support_status` (comma list of
 `in_progress` / `saved` / `lost`, mapped to `retention_cases.status`

@@ -21,7 +21,7 @@
 const { supabaseAdmin } = require('../config/database');
 const logger = require('./logger');
 const { getConfig } = require('./businessConfig');
-const { resolveDelivery, pushNow, withSuperadmins } = require('./pwaPolicy');
+const { resolveDelivery, pushNow, withSuperadmins, superadminIds } = require('./pwaPolicy');
 
 // Config-driven gate. Returns true when the named notification flag is on.
 // Cached via businessConfig's 60s TTL so each event is a cheap lookup.
@@ -518,17 +518,69 @@ async function onSaleReturned({ sale, reviewerName, note }) {
   });
 }
 
-async function onComplianceUpdate({ sale, editorName, reason }) {
+// Everyone who must hear that a sale's STATUS changed (a cancellation above
+// all), whoever changed it: every compliance manager, every superadmin, the
+// support desk (agents holding the sale's client + the support managers) and
+// the sale's own closer and fronter. Each lookup fails to an empty list -- a
+// notification must never break the update that caused it.
+async function statusChangeAudience(sale, ctx) {
+  const safe = async (fn) => { try { return (await fn()) || []; } catch { return []; } };
+  const [compliance, supers, agents, supportMgrs] = await Promise.all([
+    safe(async () => {
+      const { data } = await supabaseAdmin.from('user_company_roles')
+        .select('user_id, custom_roles!inner(level)')
+        .eq('custom_roles.level', 'compliance_manager').eq('is_active', true);
+      return (data || []).map(r => r.user_id);
+    }),
+    safe(() => superadminIds()),
+    safe(async () => {
+      if (!sale.client_name) return [];
+      const { data: holders } = await supabaseAdmin.from('support_agent_clients')
+        .select('user_id').eq('client_name', sale.client_name);
+      const ids = [...new Set((holders || []).map(r => r.user_id))];
+      if (!ids.length) return [];
+      const { data } = await supabaseAdmin.from('user_company_roles')
+        .select('user_id, custom_roles!inner(level)')
+        .eq('custom_roles.level', 'support_agent').eq('is_active', true).in('user_id', ids);
+      return (data || []).map(r => r.user_id);
+    }),
+    safe(async () => {
+      const { data } = await supabaseAdmin.from('module_designations').select('user_id').eq('module', 'support');
+      return (data || []).map(r => r.user_id);
+    }),
+  ]);
+  return [...compliance, ...supers, ...agents, ...supportMgrs, sale.closer_id, ctx.fronterId].filter(Boolean);
+}
+
+const STATUS_WORD = {
+  cancelled: 'cancelled', compliance_cancelled: 'cancelled by compliance', closed_won: 'made active',
+  closed_lost: 'closed as lost', chargeback: 'marked chargeback', dispute: 'marked dispute',
+};
+
+async function onComplianceUpdate({ sale, editorName, reason, actorId = null, actorDept = 'Compliance', fromStatus = null }) {
   const customerName = sale.customer_name || 'Customer';
   const refNo        = sale.reference_no  || sale.id.slice(0, 8).toUpperCase();
   const ctx          = await resolveSaleContext(sale);
   const attribution  = saleAttribution(ctx);
+  const statusChanged = !!fromStatus && fromStatus !== sale.status;
 
-  await notifyManagers(sale.company_id, {
+  // The company's managers always hear of a compliance edit. A STATUS change
+  // goes wider (see statusChangeAudience) -- ONE row per person either way, and
+  // never one to the person who made the change.
+  const managerIds = await getUserIdsByLevel(sale.company_id, MANAGER_LEVELS);
+  const wider      = statusChanged ? await statusChangeAudience(sale, ctx) : [];
+  const ids        = [...new Set([...managerIds, ...wider])].filter(id => id && id !== actorId);
+  const word       = STATUS_WORD[sale.status] || `set to ${sale.status}`;
+  const policyNo   = sale.policy_number ? ` · Policy: ${sale.policy_number}` : '';
+
+  await notifyUsers(ids, {
+    companyId: sale.company_id,
     type:    'compliance_updated',
-    title:   `Compliance update — ${sale.status?.toUpperCase()}`,
-    message: `${editorName} updated ${customerName}${attribution} (Ref: ${refNo}) for compliance. Reason: ${reason}`,
-    data:    { sale_id: sale.id, reference_no: refNo, status: sale.status, reason, company_name: ctx.companyName, fronter_name: ctx.fronterName },
+    title:   statusChanged ? `Policy ${word} — ${customerName}` : `Compliance update — ${sale.status?.toUpperCase()}`,
+    message: statusChanged
+      ? `${editorName} (${actorDept}) ${word === 'cancelled' ? 'cancelled' : 'changed'} ${customerName}${attribution} (Ref: ${refNo}${policyNo}). Status: ${fromStatus} → ${sale.status}. Reason: ${reason}`
+      : `${editorName} updated ${customerName}${attribution} (Ref: ${refNo}) for compliance. Reason: ${reason}`,
+    data:    { sale_id: sale.id, reference_no: refNo, status: sale.status, from_status: fromStatus, reason, client_name: sale.client_name || null, company_name: ctx.companyName, fronter_name: ctx.fronterName },
   });
 }
 
