@@ -385,7 +385,7 @@ router.get('/closers', gate(async (req, res) => {
 // ── header filters on the policy lists ──────────────────────────────────────
 // The Cancelled / Active lists are PAGED, so a header filter cannot be done in
 // the browser (it would filter the 50 rows on screen). The screen sends
-// f = {"<column key>": "<value>"} and asks /policies/facets for the values a
+// f = {"<column key>": "<value>" | ["<value>", ...] | {from, to}} and asks /policies/facets for the values a
 // column holds. One builder (policyQuery) feeds both, so the list offered and
 // the rows returned can never disagree. A key is a column KEY, never a column
 // name; an unknown key is ignored.
@@ -400,10 +400,10 @@ const POLICY_FILTER = {
   client: { col: 'client_name', text: true },
   vehicle: { col: 'car_make', text: true, fold: true },   // by make
   coverage: { col: 'plan', text: true },
-  effective: { col: 'sale_date' },
-  cancelled: { col: 'cancellation_date' },
+  effective: { col: 'sale_date', date: true },
+  cancelled: { col: 'cancellation_date', date: true },
   monthly: { col: 'monthly_payment' },
-  monthly_date: { col: 'form_data->>Monthly_Date', alias: 'fv', text: true },
+  monthly_date: { col: 'form_data->>Monthly_Date', alias: 'fv', text: true, date: true },
   // The three below are not one column.
   policy: { select: 'policy_number, reference_no', value: (r) => r.policy_number || r.reference_no },
   status: { select: 'status', value: (r) => (r.status === 'closed_won' ? 'active' : 'cancelled') },
@@ -411,6 +411,8 @@ const POLICY_FILTER = {
 };
 const FACET_MAX = 400;                                  // values listed for one column
 const RETENTION_MAX = 300;                              // sale ids one retention filter may carry
+const FILTER_VALUES_MAX = 100;                          // values ticked in one column
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const readFilters = (raw) => {
   let obj = raw;
@@ -419,7 +421,20 @@ const readFilters = (raw) => {
   if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
     Object.keys(obj).forEach(k => {
       const v = obj[k];
-      if (POLICY_FILTER[k] && (typeof v === 'string' || typeof v === 'number') && String(v) !== '') out[k] = String(v).slice(0, 300);
+      const def = POLICY_FILTER[k];
+      if (!def) return;
+      const one = (x) => ((typeof x === 'string' || typeof x === 'number') && String(x) !== '' ? String(x).slice(0, 300) : null);
+      // Three shapes: one value, a list of values (any of them), or -- on a
+      // date column -- a range { from, to } of YYYY-MM-DD days, either end open.
+      if (Array.isArray(v)) {
+        const vals = [...new Set(v.map(one).filter(Boolean))].slice(0, FILTER_VALUES_MAX);
+        if (vals.length) out[k] = { in: vals };
+      } else if (v && typeof v === 'object') {
+        if (!def.date) return;
+        const from = ISO_DAY.test(v.from || '') ? v.from : null;
+        const to = ISO_DAY.test(v.to || '') ? v.to : null;
+        if (from || to) out[k] = { from, to };
+      } else if (one(v)) out[k] = { in: [one(v)] };
     });
   }
   return out;
@@ -447,26 +462,51 @@ async function retentionMap(access) {
 // NOT async, and it must stay that way: a supabase query is a thenable, so
 // returning one from an async function (or awaiting it) RUNS it and hands back
 // the rows instead of the query. caseBy = retentionMap(), read by the caller.
-function applyPolicyFilter(q, key, v, caseBy) {
+function applyPolicyFilter(q, key, f, caseBy) {
   const def = POLICY_FILTER[key];
-  if (key === 'status') return v === 'active' ? q.eq('status', 'closed_won') : q.in('status', CANCELLED);
+  // A date range. The end days are included.
+  if (f.from || f.to) {
+    let x = q;
+    if (f.from) x = x.gte(def.col, f.from);
+    if (f.to) x = x.lte(def.col, f.to);
+    return x;
+  }
+  const vals = f.in || [];
+  const none = vals.includes(NONE);
+  const real = vals.filter(v => v !== NONE);
+  if (key === 'status') {
+    const a = vals.includes('active'), c = vals.includes('cancelled');
+    if (a && c) return q;
+    return a ? q.eq('status', 'closed_won') : q.in('status', CANCELLED);
+  }
   if (key === 'policy') {
-    if (v === NONE) return q.or('policy_number.is.null,policy_number.eq.').or('reference_no.is.null,reference_no.eq.');
-    const x = orQuote(v);
-    return q.or(`policy_number.eq.${x},and(or(policy_number.is.null,policy_number.eq.""),reference_no.eq.${x})`);
+    const blankPol = 'or(policy_number.is.null,policy_number.eq."")';
+    const parts = real.map(v => { const x = orQuote(v); return `policy_number.eq.${x},and(${blankPol},reference_no.eq.${x})`; });
+    if (none) parts.push(`and(${blankPol},or(reference_no.is.null,reference_no.eq.""))`);
+    return q.or(parts.join(','));
   }
   if (key === 'retention') {
     const by = caseBy || {};
-    const ids = Object.keys(by).filter(id => v === NONE || by[id] === v);
+    // "Not worked yet" ticked: every sale EXCEPT those whose case is in a
+    // status that was not ticked. Otherwise: the sales whose case is ticked.
+    const ids = Object.keys(by).filter(id => (none ? !real.includes(by[id]) : real.includes(by[id])));
     if (ids.length > RETENTION_MAX) {
       const e = new Error('Too many customers to filter by retention here. Open the In Progress, Saved or Not Saved tab instead.');
       e.status = 400; throw e;
     }
-    if (v === NONE) return ids.length ? q.not('id', 'in', `(${ids.join(',')})`) : q;
+    if (none) return ids.length ? q.not('id', 'in', `(${ids.join(',')})`) : q;
     return ids.length ? q.in('id', ids) : q.eq('id', '00000000-0000-0000-0000-000000000000');
   }
-  if (v === NONE) return def.text ? q.or(`${def.col}.is.null,${def.col}.eq.`) : q.is(def.col, null);
-  return def.fold ? q.ilike(def.col, likeExact(v)) : q.eq(def.col, v);
+  if (vals.length === 1) {
+    if (none) return def.text ? q.or(`${def.col}.is.null,${def.col}.eq.`) : q.is(def.col, null);
+    return def.fold ? q.ilike(def.col, likeExact(real[0])) : q.eq(def.col, real[0]);
+  }
+  // Several values ticked: any of them.
+  const parts = [];
+  if (none) { parts.push(`${def.col}.is.null`); if (def.text) parts.push(`${def.col}.eq.`); }
+  if (def.fold) real.forEach(v => parts.push(`${def.col}.ilike.${orQuote(likeExact(v))}`));
+  else if (real.length) parts.push(`${def.col}.in.(${real.map(orQuote).join(',')})`);
+  return q.or(parts.join(','));
 }
 
 // The policy list's query, without its order and its page. skip = a filter key
@@ -563,7 +603,8 @@ router.get('/policies/facets', gate(async (req, res, access) => {
   } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
   const all = [...counts.entries()].map(([key, count]) => ({ key, count }))
     .sort((a, b) => (a.key === NONE ? 1 : b.key === NONE ? -1 : a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: 'base' })));
-  res.json({ column, options: all.slice(0, FACET_MAX), more: all.length > FACET_MAX, total_values: all.length });
+  // date: the screen offers a from / to range instead of listing every day.
+  res.json({ column, date: !!def.date, options: all.slice(0, FACET_MAX), more: all.length > FACET_MAX, total_values: all.length });
 }));
 
 // ── GET /support/cases -- retention cases (mine, or everyone's for a viewer) ─

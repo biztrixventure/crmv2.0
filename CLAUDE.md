@@ -2041,3 +2041,19 @@ is NOT restyled into the classic `.sx` desk.
   this day (the "all-off" note above is stale), so all 3 active support agents
   got the tool with no per-user row. One agent is shut out with an explicit
   `false` row in User Control Center -> Customer Lookup.
+
+### Support desk: tick many values, and a date column asks for a range (2026-12-10)
+No migration. One header (`PickTh` in `sxSort.jsx`) on every desk list.
+- **A column's filter is `{ in: [keys], labels }` or `{ from, to }`** (days,
+  either end open), never a bare string any more (`asFilter` still reads an old
+  string kept in a `keep` ref). Ticking keeps the panel open; rows holding ANY
+  ticked value pass; columns combine with AND.
+- **A date column does not list its days**: From / To + shortcuts (ET days) +
+  a "No date" tick. Date mode = the server said so (`date: true` on a facet
+  answer), the value is a range, or every value in the column is `YYYY-MM-DD`.
+  So a getter for a new date column must key on the ISO day (`dayCell`).
+- Server (`readFilters` / `applyPolicyFilter`): `f[column]` may be a value, a
+  list (max 100) or `{from, to}` on a `date: true` column. Several values =
+  one `.or()` string; `fold` columns OR one `ilike` per value. Retention with
+  "Not worked yet" ticked beside statuses = NOT IN the cases of the unticked
+  statuses. Still NOT async.
