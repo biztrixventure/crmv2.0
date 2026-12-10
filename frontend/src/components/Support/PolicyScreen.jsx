@@ -194,6 +194,8 @@ export default function PolicyScreen({
     const reason = window.prompt('This DELETES the case, its calls and the closer tags on this policy. It cannot be undone. Comments and the policy itself are kept. Why is this work being removed?');
     if (reason == null) return;
     if (reason.trim().length < 3) { window.alert('Reset not done: a reason is needed.'); return; }
+    // Second confirmation: the delete cannot be undone, so one stray OK must not do it.
+    if (!window.confirm(`Are you sure? The case, its calls and the closer tags on ${data?.policy?.customer_name || 'this policy'} will be deleted for good.`)) return;
     setBusy(true);
     try {
       await client.post(`support/policies/${saleId}/reset-work`, { reason: reason.trim() });
