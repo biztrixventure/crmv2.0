@@ -2058,6 +2058,15 @@ No migration. One header (`PickTh` in `sxSort.jsx`) on every desk list.
   "Not worked yet" ticked beside statuses = NOT IN the cases of the unticked
   statuses. Still NOT async.
 
+### First Monthly: "All dates" is every policy (2026-12-11)
+No migration. This REPLACES the mig 365 note "with no dates the list is still
+the monthly window". With no policy dates, `GET /support/first-monthly` now
+lists EVERY first-monthly policy (Approved / Declined / Other / All).
+**Only "Due today" keeps the window** (monthly date today -7..+7, filtered in
+the route after the read), so it still equals `runFirstMonthlyDigest`: a final
+status is due from the monthly date on and never "missed", so without the
+window every old policy with no status would sit on Due today.
+
 ### Compliance Sales: the support desk's result is a filter and a badge (2026-12-10)
 No migration. `GET /compliance/sales` takes `support_status` (comma list of
 `in_progress` / `saved` / `lost`, mapped to `retention_cases.status`

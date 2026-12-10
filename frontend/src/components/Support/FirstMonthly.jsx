@@ -17,8 +17,8 @@
 // under the status itself.
 //
 // The date filter (one calendar, SxDateRange) bounds the POLICY date. With no
-// dates picked, the list is the working window: first monthlies from a week
-// ago to a week ahead.
+// dates picked ("All dates") every first-monthly policy is listed; only "Due
+// today" keeps the working window (first monthlies a week ago to a week ahead).
 //
 // EVERY column header filters: clicking it lists the values in that column on
 // the open tab, and picking one keeps only those policies (several columns can
@@ -166,7 +166,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
 
   const fuKeys = followUps.map((f) => f.step);
   const exportRows = () => onExport(
-    `first-monthly_${view}_${data.window.date_from}_${data.window.date_to}.csv`,
+    (range.from || range.to) ? `first-monthly_${view}_${data.window.date_from}_${data.window.date_to}.csv` : `first-monthly_${view}_all-dates.csv`,
     ['Policy date', '1st Monthly date', 'CLI', 'Customer', 'Client', 'Policy #', 'Status',
       ...fuKeys.flatMap((k) => [stepLabel(k), `${stepLabel(k)} by`]),
       '1st Monthly date Status', 'Status changed on', 'Status by', 'Status from', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
@@ -212,7 +212,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
         <div className="sx-hint" style={{ marginBottom: 6 }}>
           {filtered
             ? 'Showing policies sold in the dates you picked.'
-            : 'No policy dates picked: showing first monthlies from a week ago to a week ahead.'}
+            : 'All dates: every first-monthly policy. Due today is first monthlies from a week ago to a week ahead.'}
           {' '}Follow-ups: {followUps.map((f) => f.when).join(', ') || 'none'}. If the customer agrees, the later calls show N/A.
           {canWork ? ' Click a box to log or change it.' : ''}
           {' '}A declined status on an active policy is on Declined: call them. If the policy is cancelled it is not on Due today or

@@ -1161,16 +1161,18 @@ router.put('/first-monthly/setup', gate(async (req, res, access) => {
 
 // view = due | approved | declined | other | all (the last four by the 1st
 // Monthly Status). date_from / date_to bound the POLICY date (sale date); with
-// neither, the list is the working window it always was -- first monthly dates
-// from a week ago to a week ahead -- so "Due today" and the daily reminder
-// count the same customers.
+// neither ("All dates") EVERY first-monthly policy is listed. "Due today" alone
+// keeps the working window -- first monthly dates from a week ago to a week
+// ahead -- so it and the daily reminder count the same customers (an old policy
+// with no status yet is "due" for ever and would bury today's calls).
 const FM_VIEWS = ['due', 'approved', 'declined', 'other', 'all'];
 router.get('/first-monthly', gate(async (req, res, access) => {
   const today = todayEt();
   const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
   const byPolicy = ok(req.query.date_from) || ok(req.query.date_to);
-  const from = byPolicy ? (ok(req.query.date_from) ? req.query.date_from : '2000-01-01') : fm.addDays(today, -7);
-  const to   = byPolicy ? (ok(req.query.date_to) ? req.query.date_to : today) : fm.addDays(today, 7);
+  const dueFrom = fm.addDays(today, -7), dueTo = fm.addDays(today, 7);
+  const from = byPolicy ? (ok(req.query.date_from) ? req.query.date_from : '2000-01-01') : '2000-01-01';
+  const to   = byPolicy ? (ok(req.query.date_to) ? req.query.date_to : today) : '2100-12-31';
   const view = FM_VIEWS.includes(req.query.view) ? req.query.view : 'due';
   const followUps = await fm.loadFollowUps();
   const stepKeys = fm.stepsOf(followUps);
@@ -1207,7 +1209,8 @@ router.get('/first-monthly', gate(async (req, res, access) => {
       r.last_follow_up = n?.last_follow_up ? { ...n.last_follow_up, agent_name: noteNames[n.last_follow_up.agent_id] || null } : null;
     });
   }
-  const due = rows.filter(r => r.needs_action);
+  const due = rows.filter(r => r.needs_action
+    && (byPolicy || (String(r.monthly_date) >= dueFrom && String(r.monthly_date) <= dueTo)));
   const inGroup = (g) => rows.filter(r => r.group === g);
   res.json({
     // null = no policy dates were picked: the default working window.
