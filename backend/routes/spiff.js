@@ -5,6 +5,7 @@ const { asyncHandler } = require('../middleware/errorHandler');
 const { isSuperAdmin } = require('../models/helpers');
 const { arrayTargetMatches, getAudienceReference } = require('../utils/audienceTargeting');
 const { getProgress, invalidate } = require('../utils/spiffMetrics');
+const { onSpiffStarted } = require('../utils/spiffNotifier');
 
 const router = express.Router();
 const VALID_STATUS = ['draft', 'active', 'ended'];
@@ -228,7 +229,9 @@ router.post('/', createAccess, [
     title: b.title.trim(),
     description: b.description || null,
     metric: b.metric.trim(),
-    metric_source: VALID_METRIC_SOURCE.includes(b.metric_source) ? b.metric_source : 'manual',
+    // No source sent = count real SALES. 'manual' must be chosen: six campaigns
+    // once ran their whole window empty on that default (mig 343).
+    metric_source: VALID_METRIC_SOURCE.includes(b.metric_source) ? b.metric_source : 'sales',
     target_value: b.target_value,
     reward_amount: b.reward_amount ?? null,
     reward_description: b.reward_description || null,
@@ -241,6 +244,7 @@ router.post('/', createAccess, [
     created_by: req.user.id,
   }).select().single();
   if (error) return res.status(500).json({ error: error.message });
+  onSpiffStarted(data);   // tells the participants; never throws, not awaited
   res.status(201).json({ campaign: data });
 }));
 
@@ -271,6 +275,9 @@ router.put('/:id', manageAccess, asyncHandler(async (req, res) => {
   if (!data) return res.status(404).json({ error: 'Not found' });
 
   invalidate(req.params.id);
+  // A draft switched on is a campaign starting. The key is permanent, so an
+  // edit to a campaign that is already live tells nobody again.
+  if (existing.status !== 'active' && data.status === 'active') onSpiffStarted(data);
   res.json({ campaign: data });
 }));
 

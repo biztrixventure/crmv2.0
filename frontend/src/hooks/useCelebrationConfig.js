@@ -25,6 +25,7 @@ export const DEFAULT_CELEBRATIONS = {
   events: {
     sale_approved:   { enabled: true, template: 'fireworks' },
     quota_milestone: { enabled: true, template: 'stars' },
+    spiff_target_hit: { enabled: true, template: 'stars' },   // reached a SPIFF target
   },
 };
 

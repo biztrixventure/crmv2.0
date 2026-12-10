@@ -169,4 +169,4 @@ async function onSalesActivityChanged() {
   invalidateAll();
 }
 
-module.exports = { getProgress, invalidate, invalidateAll, onSalesActivityChanged, CLOSED_LIKE, REVENUE_LIKE };
+module.exports = { resolveParticipants, getProgress, invalidate, invalidateAll, onSalesActivityChanged, CLOSED_LIKE, REVENUE_LIKE };

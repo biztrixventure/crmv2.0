@@ -15,6 +15,7 @@ const logger = require('./logger');
 const { runPaymentReminderScan } = require('./paymentReminders');
 const { runQaMaterialization } = require('./qaMaterializer');
 const { sweepMilestones } = require('./quotaMilestoneWatcher');
+const { sweepSpiffTargets } = require('./spiffNotifier');
 const { pollPendingRecordings } = require('./qa2RecordingPoller');
 const { runQa2AutoAssign, purgeStaleQa2Assignments, purgeParkedQa2Calls, parkDuplicateStarvedCalls, tidyUnclassified } = require('./qa2AutoAssign');
 const { runCrmDayForAllCompanies } = require('./qa2CrmDay');
@@ -166,6 +167,12 @@ function startBackgroundJobs() {
   const ms = () => sweepMilestones().catch(e => logger.warn('JOBS', `milestone sweep error: ${e.message}`));
   _timers.push(setTimeout(ms, MILESTONE_SWEEP_INIT));
   _timers.push(setInterval(ms, MILESTONE_SWEEP_MS));
+
+  // SPIFF targets: whoever reached the target of a campaign open right now is
+  // told once (permanent dedup key). No open campaign = one select, nothing else.
+  const spiff = () => sweepSpiffTargets().catch(e => logger.warn('JOBS', `spiff sweep error: ${e.message}`));
+  _timers.push(setTimeout(spiff, MILESTONE_SWEEP_INIT + 30 * 1000));
+  _timers.push(setInterval(spiff, MILESTONE_SWEEP_MS));
 
   // QA v2 recording poller — attaches a found clip to any qa2_call still
   // waiting on one (recording_state='pending'), or gives up after 10 tries.

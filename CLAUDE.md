@@ -2120,6 +2120,22 @@ the last 7 days, zero `sale_approved` rows. Push still went out, which hid it.
   team leads of both. Used by the status-change audience and by the approval's
   manager message.
 
+### SPIFF notifications (2026-12-11)
+No migration. A SPIFF had NO notification of any kind. `utils/spiffNotifier.js`:
+- `onSpiffStarted(campaign)`: one `spiff_started` bell entry per participant
+  (`resolveParticipants`, the creator left out) when a campaign is created
+  active or a draft is switched on (`routes/spiff.js`).
+- `sweepSpiffTargets()`, every 10 min from `utils/scheduler.js`: for campaigns
+  open RIGHT NOW with an auto source, whoever has `value >= target_value` gets
+  `spiff_target_hit` once, and the creator hears of each winner once. Manual
+  campaigns are skipped (`getProgress` answers null).
+- Every key is `dedupPermanent` (progress is live, the sweep re-finds winners).
+- `spiff_target_hit` fires confetti by default (`DEFAULT_CELEBRATIONS`), is in
+  Business Rules -> Celebrations, and both types are in the PWA event matrix.
+- `POST /spiff` with no `metric_source` now means `sales`, not `manual` (343).
+- State on the day: 9 campaigns, all `sales`, none open (newest ended
+  2026-10-01; `status` stays 'active' after the window, by design).
+
 ### Compliance Sales: the support desk's result is a filter and a badge (2026-12-10)
 No migration. `GET /compliance/sales` takes `support_status` (comma list of
 `in_progress` / `saved` / `lost`, mapped to `retention_cases.status`

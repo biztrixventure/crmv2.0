@@ -14,6 +14,7 @@ const KEY = 'celebrations.config';
 const EVENT_META = [
   { key: 'sale_approved',   label: 'Sale Approved',   desc: 'Fires the moment compliance approves a sale — reaches the fronter, the closer, and their managers, whoever is online.' },
   { key: 'quota_milestone', label: 'Milestone Earned', desc: 'Fires for whoever crosses a quota milestone (Business Rules → Stats & KPIs) — closer, fronter, or team lead.' },
+  { key: 'spiff_target_hit', label: 'SPIFF Target Reached', desc: 'Fires for whoever reaches the target of an open SPIFF campaign, and for the person who created it.' },
 ];
 
 const CelebrationRules = ({ config, onSave }) => {

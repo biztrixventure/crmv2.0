@@ -77,6 +77,8 @@ const EVENT_CATALOG = [
   // flags and the per-company notifications.quota_milestone key narrow it
   // further, and none of them can add a recipient this event did not compute.
   { id: 'quota_milestone',       group: 'Quotas',     label: 'Quota milestone earned',  detail: 'Someone crossed a milestone on their quota.', channels: ['inapp', 'push'], superadmin: true },
+  { id: 'spiff_started',         group: 'Quotas',     label: 'SPIFF started',           detail: 'A SPIFF campaign opened for the person.',      channels: ['inapp', 'push'] },
+  { id: 'spiff_target_hit',      group: 'Quotas',     label: 'SPIFF target reached',    detail: 'Someone reached the target of a SPIFF.',       channels: ['inapp', 'push'] },
 
   { id: 'callback_due',          group: 'Callbacks',  label: 'Callback due',            detail: 'A scheduled callback came due.',            channels: ['inapp', 'push'] },
   { id: 'number_claimable',      group: 'Numbers',    label: 'Number claimable',        detail: 'An assigned number became claimable.',      channels: ['inapp'] },
