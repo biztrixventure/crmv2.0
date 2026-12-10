@@ -86,6 +86,32 @@ const hourBlock = () => new Date().toISOString().slice(0, 13);
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
+// Insert rows that carry a dedup_key, skipping the ones already there.
+//
+// NOT an upsert. The unique index on dedup_key is PARTIAL (WHERE dedup_key IS
+// NOT NULL) and `ON CONFLICT (dedup_key)` cannot use a partial index without
+// repeating its predicate, which PostgREST cannot send: every such upsert
+// answered 42P10 and wrote NOTHING. Until 2026-12-11 no deduped notification
+// had ever been saved (0 rows with a dedup_key) -- "sale approved", "sale
+// awaiting review" and the rest reached phones by push but never the bell, so
+// the approval confetti, which fires on the bell row, never fired either.
+// A plain insert lets the same index do the dedup: a duplicate is 23505.
+async function insertDeduped(rows) {
+  const list = Array.isArray(rows) ? rows : [rows];
+  if (!list.length) return { error: null };
+  const first = await supabaseAdmin.from('notifications').insert(list);
+  if (!first.error || first.error.code !== '23505' || list.length === 1) {
+    return { error: first.error && first.error.code === '23505' ? null : first.error };
+  }
+  // One duplicate fails the whole batch: send them one by one, skipping it.
+  let lastErr = null;
+  for (const row of list) {
+    const { error } = await supabaseAdmin.from('notifications').insert(row);
+    if (error && error.code !== '23505') lastErr = error;
+  }
+  return { error: lastErr };
+}
+
 /**
  * Insert one notification.
  * @param {string} [dedupKey] - If set, upsert with ignoreDuplicates to prevent duplicates on retry.
@@ -108,7 +134,7 @@ async function createNotification({ userId, companyId, type, title, message, dat
   if (dedupKey) row.dedup_key = dedupKey;
 
   const op = dedupKey
-    ? supabaseAdmin.from('notifications').upsert(row, { onConflict: 'dedup_key', ignoreDuplicates: true })
+    ? insertDeduped(row)
     : supabaseAdmin.from('notifications').insert(row);
 
   const { error } = await op;
@@ -145,7 +171,7 @@ async function notifyUsers(userIds, payload) {
     });
 
     const op = payload.dedupBase
-      ? supabaseAdmin.from('notifications').upsert(rows, { onConflict: 'dedup_key', ignoreDuplicates: true })
+      ? insertDeduped(rows)
       : supabaseAdmin.from('notifications').insert(rows);
 
     const { error } = await op;
@@ -428,10 +454,17 @@ async function onSaleApproved({ sale, reviewerName }) {
   // send of their own: this call already carries a dedupBase, so one approval
   // is one row per superadmin no matter how many recipient groups the event
   // fans out to below.
-  const closerMgrIds = await withSuperadmins(
+  // Plus the managers LINKED to this sale (linkedManagerIds): the fronter's
+  // managers and team lead, the closer's own company's managers and team lead.
+  // The closer and the fronter are left out -- each has a message of their own.
+  const ownMessage = new Set([closerId, ctx.fronterId].filter(Boolean));
+  const closerMgrIds = (await withSuperadmins(
     'sale_approved',
-    await getUserIdsByLevel(companyId, ['closer_manager', 'operations_manager', 'company_admin']),
-  );
+    [
+      ...await getUserIdsByLevel(companyId, ['closer_manager', 'operations_manager', 'company_admin']),
+      ...await linkedManagerIds(sale, ctx),
+    ],
+  )).filter(id => !ownMessage.has(id));
   await notifyUsers(closerMgrIds, {
     companyId,
     type:      'sale_approved',
@@ -470,7 +503,11 @@ async function onSaleApproved({ sale, reviewerName }) {
   }
 
   if (fronterCompanyId && fronterCompanyId !== companyId) {
-    await notifyFloorManagers(fronterCompanyId, {
+    // Anyone the manager message above already reached is not told twice.
+    const told = new Set([...closerMgrIds, ...ownMessage]);
+    const fmgrIds = (await getUserIdsByLevel(fronterCompanyId, FLOOR_MANAGER_LEVELS)).filter(id => !told.has(id));
+    await notifyUsers(fmgrIds, {
+      companyId: fronterCompanyId,
       type:      'sale_approved',
       title:     `Transfer confirmed as sale — ${customerName}`,
       message:   `${customerName} (Ref: ${refNo}) was approved by compliance — CLOSED WON.${dispoSuffix}`,
@@ -518,6 +555,35 @@ async function onSaleReturned({ sale, reviewerName, note }) {
   });
 }
 
+// The managers LINKED to one sale, whichever company files it: the fronter's
+// company's floor managers, the closer's own company's managers (a sale is
+// filed under the FRONTER company, so the closer's managers are not in
+// sale.company_id), and the team leads of the fronter and the closer (a lead
+// is teams.lead_user_id, not a role). Every lookup fails to an empty list.
+async function linkedManagerIds(sale, ctx) {
+  const safe = async (fn) => { try { return (await fn()) || []; } catch { return []; } };
+  const closerId = sale.closer_id || null;
+  const people = [ctx.fronterId, closerId].filter(Boolean);
+  const [fronterMgrs, closerMgrs, leads] = await Promise.all([
+    safe(() => getUserIdsByLevel(ctx.fronterCompanyId || sale.company_id, FLOOR_MANAGER_LEVELS)),
+    safe(async () => {
+      if (!closerId) return [];
+      const { data } = await supabaseAdmin.from('user_company_roles')
+        .select('company_id').eq('user_id', closerId).eq('is_active', true);
+      const cids = [...new Set((data || []).map(r => r.company_id).filter(Boolean))];
+      const lists = await Promise.all(cids.map(c => getUserIdsByLevel(c, ['closer_manager', 'operations_manager', 'company_admin'])));
+      return lists.flat();
+    }),
+    safe(async () => {
+      if (!people.length) return [];
+      const { data } = await supabaseAdmin.from('team_members')
+        .select('teams(lead_user_id, is_active)').in('user_id', people);
+      return (data || []).map(m => m.teams).filter(t => t && t.is_active !== false).map(t => t.lead_user_id);
+    }),
+  ]);
+  return [...new Set([...fronterMgrs, ...closerMgrs, ...leads].filter(Boolean))];
+}
+
 // Everyone who must hear that a sale's STATUS changed (a cancellation above
 // all), whoever changed it: every compliance manager, every superadmin, the
 // support desk (agents holding the sale's client + the support managers) and
@@ -525,7 +591,8 @@ async function onSaleReturned({ sale, reviewerName, note }) {
 // notification must never break the update that caused it.
 async function statusChangeAudience(sale, ctx) {
   const safe = async (fn) => { try { return (await fn()) || []; } catch { return []; } };
-  const [compliance, supers, agents, supportMgrs] = await Promise.all([
+  const [linked, compliance, supers, agents, supportMgrs] = await Promise.all([
+    linkedManagerIds(sale, ctx),
     safe(async () => {
       const { data } = await supabaseAdmin.from('user_company_roles')
         .select('user_id, custom_roles!inner(level)')
@@ -549,7 +616,7 @@ async function statusChangeAudience(sale, ctx) {
       return (data || []).map(r => r.user_id);
     }),
   ]);
-  return [...compliance, ...supers, ...agents, ...supportMgrs, sale.closer_id, ctx.fronterId].filter(Boolean);
+  return [...linked, ...compliance, ...supers, ...agents, ...supportMgrs, sale.closer_id, ctx.fronterId].filter(Boolean);
 }
 
 const STATUS_WORD = {
@@ -719,7 +786,7 @@ async function onFronterDuplicateEvent({ kind, companyId, fronterId, phone, prio
       is_read: false,
       dedup_key: `dup_${kind}_${fronterId}_${day}_${uid}`,   // one per manager/fronter/day/kind
     }));
-    await supabaseAdmin.from('notifications').upsert(rows, { onConflict: 'dedup_key', ignoreDuplicates: true });
+    await insertDeduped(rows);
   } catch (err) {
     logger.warn('NOTIF', `Duplicate-event alert failed: ${err.message}`);
   }

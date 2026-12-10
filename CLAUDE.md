@@ -2088,6 +2088,27 @@ never to the actor. An edit that does not change the status still goes to the
 company's managers only. NOT wired: `POST /compliance/sales/bulk-status` (a
 bulk run would ring everyone once per sale).
 
+### NO DEDUPED NOTIFICATION HAD EVER BEEN SAVED (2026-12-11)
+Reported as "the confetti does not show for the fronter". The confetti fires on
+the realtime INSERT of a `sale_approved` bell row, and that row was never
+written -- for anyone. `notifications_dedup_key_idx` is a PARTIAL unique index
+(`WHERE dedup_key IS NOT NULL`); `upsert(..., { onConflict: 'dedup_key' })`
+cannot target a partial index, so every such write answered 42P10 and the
+caller only logged a warning. 0 rows with a dedup_key, ever: 109 approvals in
+the last 7 days, zero `sale_approved` rows. Push still went out, which hid it.
+- Fix is code only: `insertDeduped()` in `utils/notificationService.js` does a
+  plain insert and treats 23505 as "already there" (batch -> row by row). Never
+  bring the upsert back while the index is partial.
+- Events that START arriving in the bell with this: sale approved, sale
+  awaiting review, duplicate-lead alerts, quota milestones, the manager copy of
+  each.
+- Prove it read-only: `EXPLAIN INSERT ... ON CONFLICT (dedup_key) DO NOTHING`
+  raises 42P10 at plan time.
+- `linkedManagerIds(sale, ctx)`: fronter company's floor managers, the closer's
+  OWN company's managers (a sale is filed under the fronter company), and the
+  team leads of both. Used by the status-change audience and by the approval's
+  manager message.
+
 ### Compliance Sales: the support desk's result is a filter and a badge (2026-12-10)
 No migration. `GET /compliance/sales` takes `support_status` (comma list of
 `in_progress` / `saved` / `lost`, mapped to `retention_cases.status`
