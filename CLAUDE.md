@@ -2057,3 +2057,15 @@ No migration. One header (`PickTh` in `sxSort.jsx`) on every desk list.
   one `.or()` string; `fold` columns OR one `ilike` per value. Retention with
   "Not worked yet" ticked beside statuses = NOT IN the cases of the unticked
   statuses. Still NOT async.
+
+### Compliance Sales: the support desk's result is a filter and a badge (2026-12-10)
+No migration. `GET /compliance/sales` takes `support_status` (comma list of
+`in_progress` / `saved` / `lost`, mapped to `retention_cases.status`
+open / saved / lost) and puts `support_case { status, agent_name, updated_at }`
+on each row of the page (latest case wins; best-effort). SalesTab: an
+**All support** multi-select after All closers (every role on the tab, also in
+the export params and Clear all) and a "Support: Saved" pill beside the status.
+- The filter is `id IN (case sale ids)`, newest 1,000 cases. Read-only: the
+  desk still never writes a sale.
+- It is ANDed with the tab's date range, which opens on THIS MONTH by sale
+  date: 4 of 18 saved policies were sold this month on the day it shipped.

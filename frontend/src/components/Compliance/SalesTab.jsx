@@ -75,6 +75,16 @@ const moneyKpi = (v) => `$${Number(v || 0).toLocaleString(undefined, { maximumFr
 //   Payout Status (payout_confirmed) — manual tri-state, pending (default) / yes / no
 const PAYOUT_STATUSES = ['pending', 'paid', 'reverted'];
 const PAYOUT_LABEL = { pending: 'Pending', paid: 'Paid', reverted: 'Reverted' };
+// What the support desk did with a policy (its retention case). The keys are
+// the ones GET /compliance/sales takes as support_status and sends back on
+// each row as support_case.status.
+const SUPPORT_STATUSES = ['saved', 'lost', 'in_progress'];
+const SUPPORT_LABEL = { saved: 'Saved', lost: 'Not Saved', in_progress: 'In Progress' };
+const SUPPORT_TINT = {
+  saved:       { bg: 'rgba(22,163,74,0.14)',  fg: '#15803d' },
+  lost:        { bg: 'rgba(147,51,234,0.14)', fg: '#7e22ce' },
+  in_progress: { bg: 'rgba(217,119,6,0.14)',  fg: '#b45309' },
+};
 const DP_TINT = {
   pending:  { bg: '#fef3c7', fg: '#b45309' },
   paid:     { bg: '#d1fae5', fg: '#047857' },
@@ -226,6 +236,8 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
   // filter = the manual payout_confirmed tri-state (pending/yes/no).
   const isSuperadmin = user?.role === 'superadmin';
   const [payoutStatuses, setPayoutStatuses]       = useState([]);
+  // Support desk: Saved / Not Saved / In Progress (everyone on this tab).
+  const [supportStatuses, setSupportStatuses]     = useState([]);
   const [payoutConfirmeds, setPayoutConfirmeds]   = useState([]);
   const [payoutKpis, setPayoutKpis]           = useState(null);
   const [payoutConfirmedKpis, setPayoutConfirmedKpis] = useState(null);
@@ -348,6 +360,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
           exclude_post_date: disposition ? undefined : 1,
           charge_from: chargeFrom || undefined, charge_to: chargeTo || undefined,
           date_from: dateFrom || undefined, date_to: dateTo || undefined,
+          support_status: supportStatuses.join(',') || undefined,
           // Payout section (superadmin only — plain undefined for everyone else).
           payout_status: payoutStatuses.join(',') || undefined,
           payout_confirmed: payoutConfirmeds.join(',') || undefined,
@@ -381,7 +394,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
       const httpStatus = e.response?.status;   // not the `status` filter above
       setLoadError(e.response?.data?.error || (httpStatus ? `the server returned ${httpStatus}` : (e.message || 'the request failed')));
     } finally { setLoading(false); }
-  }, [search, statuses, companyIds, closerIds, disposition, chargeFrom, chargeTo, dateFrom, dateTo, payoutStatuses, payoutConfirmeds, paidToCloserFilter, paidToPartnerFilter, page, tq.version, tq.params, abortable]);
+  }, [search, statuses, companyIds, closerIds, disposition, chargeFrom, chargeTo, dateFrom, dateTo, supportStatuses, payoutStatuses, payoutConfirmeds, paidToCloserFilter, paidToPartnerFilter, page, tq.version, tq.params, abortable]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -560,6 +573,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
     // The Post Date tab's charge-date window. load() has always sent it; the
     // exports did not, so a narrowed charge window exported every post-date.
     charge_from: chargeFrom || undefined, charge_to: chargeTo || undefined,
+    support_status: supportStatuses.join(',') || undefined,
     payout_status: payoutStatuses.join(',') || undefined, payout_confirmed: payoutConfirmeds.join(',') || undefined,
     paid_to_closer: paidToCloserFilter ? 'true' : undefined, paid_to_partner: paidToPartnerFilter ? 'true' : undefined,
     // Column filters (Client, etc.) + sort — same params the on-screen table's
@@ -636,6 +650,10 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
               options={statusOptions} placeholder="All statuses" title="Filter by status" />
             <MultiFilterSelect value={closerIds} onChange={v => { setCloserIds(v); setPage(1); }}
               options={closerOptions} placeholder="All closers" title="Filter by closer" />
+            {/* The support desk's work: policies it saved / did not save / is still working. */}
+            <MultiFilterSelect value={supportStatuses} onChange={v => { setSupportStatuses(v); setPage(1); }}
+              options={SUPPORT_STATUSES.map(k => ({ value: k, label: SUPPORT_LABEL[k] }))}
+              placeholder="All support" title="Filter by the support desk's result (Saved / Not Saved)" />
             {isPostDate && (
               <span className="inline-flex items-center gap-1.5">
                 <span className="text-xs font-semibold" style={{ color: 'var(--color-text-secondary)' }}>Charge:</span>
@@ -674,7 +692,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
           const monthRange = getPresetRange('month');
           setDateFrom(monthRange.date_from || ''); setDateTo(monthRange.date_to || '');
           setChargeFrom(''); setChargeTo(''); setPage(1);
-          setPayoutStatuses([]); setPayoutConfirmeds([]);
+          setPayoutStatuses([]); setPayoutConfirmeds([]); setSupportStatuses([]);
           setPaidToCloserFilter(false); setPaidToPartnerFilter(false);
           tq.clearFilter('client_name');
         }}
@@ -899,6 +917,13 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                       <td className="px-3 py-1.5">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <SaleStatusBadge sale={s} size="sm" />
+                          {s.support_case && SUPPORT_LABEL[s.support_case.status] && (
+                            <span className="ml-1 inline-flex items-center text-[11px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap"
+                              title={`Support desk: ${SUPPORT_LABEL[s.support_case.status]}${s.support_case.agent_name ? ` by ${s.support_case.agent_name}` : ''}`}
+                              style={{ backgroundColor: SUPPORT_TINT[s.support_case.status].bg, color: SUPPORT_TINT[s.support_case.status].fg }}>
+                              Support: {SUPPORT_LABEL[s.support_case.status]}
+                            </span>
+                          )}
                           {/* Came from a post-date. Deliberately a pill and not
                               a banner — the ask was "no major prompt", just
                               enough to understand at a glance. P→S = charged and

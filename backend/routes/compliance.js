@@ -951,12 +951,20 @@ router.get('/clients', asyncHandler(async (req, res) => {
 }));
 
 // ── GET /compliance/sales ─────────────────────────────────────────────────────
+// The support desk's retention case on a sale (mig 355). The screen says
+// in_progress / saved / lost; the table says open / saved / lost.
+const SUPPORT_CASE_STATUS = { in_progress: 'open', saved: 'saved', lost: 'lost' };
+const SUPPORT_CASE_KEY = { open: 'in_progress', saved: 'saved', lost: 'lost' };
+const SUPPORT_FILTER_MAX = 1000;                        // sale ids one support filter may carry
+
 router.get('/sales', asyncHandler(async (req, res) => {
   const { company_id, user_ids, status, disposition, exclude_post_date, charge_from, charge_to, date_from, date_to, search, page = 1, limit = 50, sort_by, sort_dir, filters,
     // Payout section (mig 243/244) — merged into this list from the former
     // standalone Payout tab. payout_status = DP Status (pending/paid/reverted);
     // payout_confirmed = Payout Status, a manual tri-state (pending/yes/no).
     payout_status, payout_confirmed,
+    // The support desk's work on a policy: in_progress / saved / lost (comma list).
+    support_status,
     // Paid to closer / Paid to Partner (mig 246/249) — plain booleans, the
     // Payout section's two count tiles double as filters: 'true' narrows the
     // list to that flag, any other value (including absent) is "no filter".
@@ -970,6 +978,8 @@ router.get('/sales', asyncHandler(async (req, res) => {
   const statusList          = status           ? status.split(',').filter(Boolean)           : [];
   const payoutStatusList    = payout_status    ? payout_status.split(',').filter(Boolean)    : [];
   const payoutConfirmedList = payout_confirmed ? payout_confirmed.split(',').filter(Boolean) : [];
+  const supportStatusList   = support_status
+    ? [...new Set(String(support_status).split(',').map(k => SUPPORT_CASE_STATUS[k]).filter(Boolean))] : [];
 
   // Which columns THIS caller may sort/filter on (narrowed for a masked RO).
   const access = await resolveColumnAccess(req, COMPLIANCE_SALE_COLUMNS);
@@ -1057,6 +1067,16 @@ router.get('/sales', asyncHandler(async (req, res) => {
   if (payoutConfirmedList.length) query = query.in('payout_confirmed', payoutConfirmedList);
   if (paidToCloserFilter === 'true')  query = query.eq('paid_to_closer', true);
   if (paidToPartnerFilter === 'true') query = query.eq('paid_to_partner', true);
+  // Support desk filter: the sales whose retention case is in a picked status.
+  // Read from retention_cases (the desk never writes a sale), newest first.
+  if (supportStatusList.length) {
+    const { data: cs, error: csErr } = await supabaseAdmin.from('retention_cases')
+      .select('sale_id').in('status', supportStatusList).not('sale_id', 'is', null)
+      .order('updated_at', { ascending: false }).limit(SUPPORT_FILTER_MAX);
+    if (csErr) return res.status(500).json({ error: csErr.message });
+    const ids = [...new Set((cs || []).map(c => c.sale_id))];
+    query = ids.length ? query.in('id', ids) : query.eq('id', '00000000-0000-0000-0000-000000000000');
+  }
   query = applySaleSearch(query);
 
   // Per-column header filters LAST, so they narrow inside the company scope and
@@ -1110,6 +1130,29 @@ router.get('/sales', asyncHandler(async (req, res) => {
       user_profiles: profileMap[s.closer_id] || null,
     };
   });
+
+  // What the support desk did with each sale on this page (in progress /
+  // saved / not saved, and who). Best-effort: the list never fails for it.
+  try {
+    const pageIds = enriched.map(s => s.id);
+    if (pageIds.length) {
+      const { data: cs } = await supabaseAdmin.from('retention_cases')
+        .select('sale_id, status, agent_id, updated_at').in('sale_id', pageIds)
+        .order('updated_at', { ascending: true });
+      const bySale = {};
+      (cs || []).forEach(c => { if (SUPPORT_CASE_KEY[c.status]) bySale[c.sale_id] = c; });   // the latest wins
+      const agentIds = [...new Set(Object.values(bySale).map(c => c.agent_id).filter(Boolean))];
+      const names = {};
+      if (agentIds.length) {
+        const { data: ps } = await supabaseAdmin.from('user_profiles').select('user_id, first_name, last_name').in('user_id', agentIds);
+        (ps || []).forEach(p => { names[p.user_id] = [p.first_name, p.last_name].filter(Boolean).join(' '); });
+      }
+      for (const s of enriched) {
+        const c = bySale[s.id];
+        if (c) s.support_case = { status: SUPPORT_CASE_KEY[c.status], agent_name: names[c.agent_id] || null, updated_at: c.updated_at };
+      }
+    }
+  } catch (_) { /* no badge, list still answers */ }
 
   // Duplicate-sale highlight: how many sales share this customer's number, and
   // how many are LIVE (closed_won / pending_review). Read from the duplicate view
