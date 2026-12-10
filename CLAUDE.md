@@ -2108,6 +2108,11 @@ the last 7 days, zero `sale_approved` rows. Push still went out, which hid it.
   the hour) or it rings once an hour -- which only became visible once deduped
   rows were saved at all. Payment reminders passed `dedupKey`, which was
   ignored: 9,164 undeduped rows Jul-Sep.
+- **Compliance is reached with `complianceIds()`, never
+  `getUserIdsByLevel(<sale's company>, ['compliance_manager'])`**: each
+  compliance login belongs to ONE company (its own), so the company-scoped
+  lookup finds nobody. "Sale awaiting review", "new resell in review" and
+  "payment at risk" reached no reviewer until this.
 - Prove it read-only: `EXPLAIN INSERT ... ON CONFLICT (dedup_key) DO NOTHING`
   raises 42P10 at plan time.
 - `linkedManagerIds(sale, ctx)`: fronter company's floor managers, the closer's

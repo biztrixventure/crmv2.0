@@ -108,7 +108,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 
   // at_risk → soft-notify compliance (the cancellation review queue).
   if (status === 'at_risk' && f.company_id) {
-    const compliance = await notifications.getUserIdsByLevel(f.company_id, ['compliance_manager']).catch(() => []);
+    const compliance = await notifications.complianceIds();   // every compliance manager, not only this company's
     if (compliance && compliance.length) {
       await notifications.notifyUsers(compliance, {
         companyId: f.company_id,

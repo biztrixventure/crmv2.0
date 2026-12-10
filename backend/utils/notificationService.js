@@ -211,6 +211,19 @@ async function getUserIdsByLevel(companyId, levels) {
   } catch { return []; }
 }
 
+// EVERY compliance manager, whichever company their login sits in. Compliance
+// works every company's sales, but each compliance login belongs to ONE company
+// (its own), so getUserIdsByLevel(<the sale's company>, ['compliance_manager'])
+// finds nobody: "sale awaiting review" reached a company admin and no reviewer.
+async function complianceIds() {
+  try {
+    const { data } = await supabaseAdmin.from('user_company_roles')
+      .select('user_id, custom_roles!inner(level)')
+      .eq('custom_roles.level', 'compliance_manager').eq('is_active', true);
+    return [...new Set((data || []).map(r => r.user_id))];
+  } catch { return []; }
+}
+
 async function notifyManagers(companyId, payload) {
   const ids = await getUserIdsByLevel(companyId, MANAGER_LEVELS);
   await notifyUsers(ids, { ...payload, companyId });
@@ -402,7 +415,7 @@ async function onSaleSubmittedForReview({ sale, submitterName }) {
   // audience. This event's audience is exactly these two levels.
   const reviewerIds = await withSuperadmins(
     'sale_pending_review',
-    await getUserIdsByLevel(companyId, ['compliance_manager', 'company_admin']),
+    [...await complianceIds(), ...await getUserIdsByLevel(companyId, ['company_admin'])],
   );
   await notifyUsers(reviewerIds, {
     companyId,
@@ -598,12 +611,7 @@ async function statusChangeAudience(sale, ctx) {
   const safe = async (fn) => { try { return (await fn()) || []; } catch { return []; } };
   const [linked, compliance, supers, agents, supportMgrs] = await Promise.all([
     linkedManagerIds(sale, ctx),
-    safe(async () => {
-      const { data } = await supabaseAdmin.from('user_company_roles')
-        .select('user_id, custom_roles!inner(level)')
-        .eq('custom_roles.level', 'compliance_manager').eq('is_active', true);
-      return (data || []).map(r => r.user_id);
-    }),
+    complianceIds(),
     safe(() => superadminIds()),
     safe(async () => {
       if (!sale.client_name) return [];
@@ -840,7 +848,7 @@ async function onResellCreated({ newSale, oldSale, closerName, intent }) {
 
   // Compliance ping — adds the new pending_review sale to their queue.
   if (await shouldNotify(companyId, 'resell_notify_compliance', true)) {
-    const compIds = await getUserIdsByLevel(companyId, ['compliance_manager']);
+    const compIds = await complianceIds();
     await notifyUsers(compIds, {
       companyId,
       type:    'resell_created',
@@ -941,5 +949,6 @@ module.exports = {
   notifyFloorManagers,
   notifyUsers,
   getUserIdsByLevel,
+  complianceIds,
   createNotification,
 };
