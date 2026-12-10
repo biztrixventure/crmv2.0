@@ -748,6 +748,8 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
       // The closer's card confirmation (mig 367): agents, the support manager,
       // compliance and superadmin. Not readonly_admin.
       can_card: cardConfirm.canView(access.role, { supportManager: access.isManager }),
+      // Superadmin only: wipe the retention work on this policy (test entries).
+      can_reset: access.role === 'superadmin' && (cases.length > 0 || (tagsRes.data || []).length > 0),
       reason: !access.canWork ? 'view_only' : live && live.agent_id !== req.user.id ? 'other_agent' : null,
       held_by: live && live.agent_id !== req.user.id ? (names[live.agent_id] || 'another agent') : null,
     },
@@ -871,6 +873,44 @@ router.post('/policies/:saleId/notes', gate(async (req, res, access) => {
 // compliance cancellation produces. Narrower than compliance's door on
 // purpose: only closed_won -> cancelled, only the agent's own clients, and no
 // payout fields. Putting a policy back to active stays with compliance.
+// ── POST /support/policies/:saleId/reset-work { reason } ────────────────────
+// SUPERADMIN ONLY. Puts a policy back to "not worked yet": its retention cases
+// (their calls go with them, ON DELETE CASCADE) and its closer tags are
+// DELETED, so any agent can pick the customer up again. Built for test entries
+// made while the desk was being set up. Never touches the sale, the
+// first-monthly steps or the notes; one comment line records who did it and why.
+router.post('/policies/:saleId/reset-work', gate(async (req, res, access) => {
+  if (access.role !== 'superadmin') return res.status(403).json({ error: 'Only a superadmin can reset the support work on a policy' });
+  if (!safeUuid(req.params.saleId)) return res.status(404).json({ error: 'Policy not found' });
+  const reason = String(req.body?.reason || '').trim().slice(0, 500);
+  if (reason.length < 3) return res.status(400).json({ error: 'Say why this work is being removed' });
+  const { data: sale } = await supabaseAdmin.from('sales')
+    .select('id, client_name, customer_name, reference_no, policy_number').eq('id', req.params.saleId).maybeSingle();
+  if (!sale) return res.status(404).json({ error: 'Policy not found' });
+  const [{ data: cases }, { data: calls }, { data: tags }] = await Promise.all([
+    supabaseAdmin.from('retention_cases').select('id').eq('sale_id', sale.id),
+    supabaseAdmin.from('retention_calls').select('id').eq('sale_id', sale.id),
+    supabaseAdmin.from('retention_tags').select('id').eq('sale_id', sale.id),
+  ]);
+  const n = { cases: (cases || []).length, calls: (calls || []).length, tags: (tags || []).length };
+  if (!n.cases && !n.tags && !n.calls) return res.status(409).json({ error: 'There is no support work on this policy to remove' });
+  // Children first, the case last: a failure part-way leaves the case (and the
+  // button) in place to run again.
+  for (const t of ['retention_tags', 'retention_calls', 'retention_cases']) {
+    const { error } = await supabaseAdmin.from(t).delete().eq('sale_id', sale.id);
+    if (error) return res.status(500).json({ error: error.message });
+  }
+  const { error: noteErr } = await supabaseAdmin.from('support_notes').insert({
+    sale_id: sale.id, kind: 'comment', agent_id: req.user.id,
+    note: `Support work removed by admin (${n.cases} case, ${n.calls} call, ${n.tags} closer tag). Reason: ${reason}`,
+    client_name: sale.client_name, customer_name: sale.customer_name,
+    reference_no: sale.policy_number || sale.reference_no,
+  });
+  if (noteErr) logger.warn('SUPPORT', `reset-work: history line not written for ${sale.id}: ${noteErr.message}`);
+  logger.info('SUPPORT', `policy ${sale.id} support work reset by ${req.user.id}: ${n.cases} cases, ${n.calls} calls, ${n.tags} tags. ${reason}`);
+  res.json({ removed: n });
+}));
+
 router.post('/policies/:saleId/cancel', gate(async (req, res, access) => {
   if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can cancel a policy here' });
   if (!safeUuid(req.params.saleId)) return res.status(404).json({ error: 'Policy not found' });

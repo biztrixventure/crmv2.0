@@ -189,6 +189,21 @@ export default function PolicyScreen({
   const close = () => { if (!busy) setDialog(null); };
 
   // Run one write, then re-read the policy so the screen is what the server has.
+  // Superadmin: wipe the retention work on this policy (server re-checks the role).
+  const resetWork = async () => {
+    const reason = window.prompt('This DELETES the case, its calls and the closer tags on this policy. It cannot be undone. Comments and the policy itself are kept. Why is this work being removed?');
+    if (reason == null) return;
+    if (reason.trim().length < 3) { window.alert('Reset not done: a reason is needed.'); return; }
+    setBusy(true);
+    try {
+      await client.post(`support/policies/${saleId}/reset-work`, { reason: reason.trim() });
+      setFlash('Support work removed. The policy is not worked yet, any agent can take it.');
+      await load(); onChanged?.();
+    } catch (e) {
+      window.alert(errText(e, 'The reset did not go through. Try again.'));
+    } finally { setBusy(false); }
+  };
+
   const run = async (fn, okText, thenTab) => {
     setBusy(true); setDlgError('');
     try {
@@ -278,6 +293,11 @@ export default function PolicyScreen({
           </>
         )}
         <span className="sx-spacer" />
+        {/* Superadmin only: remove test / mistaken retention work so the policy is "not worked yet" again. */}
+        {data?.work?.can_reset && (
+          <button type="button" className="sx-tool" disabled={busy} title="Remove the case, its calls and closer tags from this policy, so any agent can work it again"
+            onClick={resetWork}><RotateCcw size={15} /> Reset Support Work</button>
+        )}
         <button type="button" className="sx-tool" onClick={load} disabled={loading}><RefreshCw size={15} /> Refresh</button>
       </div>
 

@@ -2067,6 +2067,16 @@ the route after the read), so it still equals `runFirstMonthlyDigest`: a final
 status is due from the monthly date on and never "missed", so without the
 window every old policy with no status would sit on Due today.
 
+### Support desk: a superadmin can reset a policy's support work (2026-12-11)
+No migration. `POST /support/policies/:saleId/reset-work { reason }`,
+**superadmin only** (not the support manager, not compliance). It DELETES the
+policy's `retention_cases` (calls cascade) and `retention_tags`, so the policy
+is "not worked yet" and any agent can claim it. Built for test entries. Sale,
+first-monthly steps and notes are untouched; one `support_notes` comment
+records who and why. Button **Reset Support Work** on the policy toolbar
+(`work.can_reset`), reason asked in a prompt. This is the one place logged
+retention work is deleted.
+
 ### Compliance Sales: the support desk's result is a filter and a badge (2026-12-10)
 No migration. `GET /compliance/sales` takes `support_status` (comma list of
 `in_progress` / `saved` / `lost`, mapped to `retention_cases.status`
