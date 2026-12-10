@@ -166,7 +166,12 @@ async function notifyUsers(userIds, payload) {
         data:       payload.data     || null,
         is_read:    false,
       };
-      if (payload.dedupBase) row.dedup_key = `${payload.dedupBase}_${uid}_${hour}`;
+      // dedupPermanent = once per person EVER (no hour in the key). For a job
+      // that re-detects the same fact on every run -- an earned quota milestone
+      // is re-found every 10 minutes -- the hourly key would ring once an hour.
+      if (payload.dedupBase) row.dedup_key = payload.dedupPermanent
+        ? `${payload.dedupBase}_${uid}`
+        : `${payload.dedupBase}_${uid}_${hour}`;
       return row;
     });
 
@@ -885,7 +890,7 @@ async function onQuotaMilestoneEarned({ quota, milestone, earnerId, leadId, comp
       message: prize
         ? `You hit ${reached} ${metric}. Your reward: ${prize}.`
         : `You hit ${reached} ${metric}.`,
-      data, dedupBase: `quota_ms_${milestone.id}_earner`,
+      data, dedupBase: `quota_ms_${milestone.id}_earner`, dedupPermanent: true,
     });
   }
 
@@ -897,7 +902,7 @@ async function onQuotaMilestoneEarned({ quota, milestone, earnerId, leadId, comp
       message: prize
         ? `${earnerName || 'A member'} hit ${reached} ${metric} and earned ${prize}.`
         : `${earnerName || 'A member'} hit ${reached} ${metric}.`,
-      data, dedupBase: `quota_ms_${milestone.id}_lead`,
+      data, dedupBase: `quota_ms_${milestone.id}_lead`, dedupPermanent: true,
     });
   }
 
@@ -914,7 +919,7 @@ async function onQuotaMilestoneEarned({ quota, milestone, earnerId, leadId, comp
         companyId, type: 'quota_milestone',
         title:   `Milestone earned — ${name}`,
         message: `${earnerName || 'A member'} hit ${reached} ${metric}${prize ? ` (${prize})` : ''}.`,
-        data, dedupBase: `quota_ms_${milestone.id}_mgr`,
+        data, dedupBase: `quota_ms_${milestone.id}_mgr`, dedupPermanent: true,
       });
     }
   }

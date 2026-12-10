@@ -2102,6 +2102,12 @@ the last 7 days, zero `sale_approved` rows. Push still went out, which hid it.
 - Events that START arriving in the bell with this: sale approved, sale
   awaiting review, duplicate-lead alerts, quota milestones, the manager copy of
   each.
+- **`notifyUsers` dedups per HOUR** (`<dedupBase>_<uid>_<hour>`) and reads
+  `dedupBase`, never `dedupKey`. A job that re-finds the same fact every run
+  (quota milestones, every 10 min) must pass `dedupPermanent: true` (key without
+  the hour) or it rings once an hour -- which only became visible once deduped
+  rows were saved at all. Payment reminders passed `dedupKey`, which was
+  ignored: 9,164 undeduped rows Jul-Sep.
 - Prove it read-only: `EXPLAIN INSERT ... ON CONFLICT (dedup_key) DO NOTHING`
   raises 42P10 at plan time.
 - `linkedManagerIds(sale, ctx)`: fronter company's floor managers, the closer's

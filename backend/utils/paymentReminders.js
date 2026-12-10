@@ -168,7 +168,9 @@ async function runPaymentReminderScan() {
       title: 'Monthly payments to collect',
       message: `You have ${count} recent customer${count === 1 ? '' : 's'} to call for their monthly payment.`,
       data: { count, window_months: cfg.windowMonths },
-      dedupKey: `payment_reminder:${closerId}:${monthTag}`,
+      // notifyUsers reads dedupBase, never dedupKey: the old `dedupKey` here was
+      // ignored, so every scan wrote the reminder again. Once per person per month.
+      dedupBase: `payment_reminder_${closerId}_${monthTag}`, dedupPermanent: true,
     }).then(() => { notified++; }, () => {});
   }
 

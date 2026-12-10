@@ -116,7 +116,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
         title: 'Payment at risk — review for cancellation',
         message: `${f.sales?.customer_name || 'A customer'} couldn't be collected (due ${f.due_date}).`,
         data: { sale_id: f.sale_id, followup_id: f.id, due_date: f.due_date },
-        dedupKey: `payment_at_risk:${f.id}`,
+        dedupBase: `payment_at_risk_${f.id}`, dedupPermanent: true,   // notifyUsers reads dedupBase, not dedupKey
       }).catch(() => {});
     }
   }
