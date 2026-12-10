@@ -653,7 +653,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
             {/* The support desk's work: policies it saved / did not save / is still working. */}
             <MultiFilterSelect value={supportStatuses} onChange={v => { setSupportStatuses(v); setPage(1); }}
               options={SUPPORT_STATUSES.map(k => ({ value: k, label: SUPPORT_LABEL[k] }))}
-              placeholder="All support" title="Filter by the support desk's result (Saved / Not Saved)" />
+              placeholder="All support" title="Filter by the support desk's result (Saved / Not Saved). While this is on, the date range is the day support saved / closed the policy, not the sale date." />
             {isPostDate && (
               <span className="inline-flex items-center gap-1.5">
                 <span className="text-xs font-semibold" style={{ color: 'var(--color-text-secondary)' }}>Charge:</span>

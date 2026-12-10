@@ -1058,8 +1058,13 @@ router.get('/sales', asyncHandler(async (req, res) => {
   // From/To range matches the UI Sale Date column. A bulk-imported April
   // workbook landed today would otherwise leak into May 1-31 selections
   // because its created_at is the upload day, not the file's date.
-  if (date_from) query = query.gte('sale_date', date_from);
-  if (date_to)   query = query.lte('sale_date', date_to);
+  // EXCEPT under the support filter: there the range means WHEN THE SUPPORT
+  // DESK SAVED / LOST the policy (below). A policy saved this month was sold
+  // months ago, so "This month" by sale date showed 4 of 18 saved policies.
+  if (!supportStatusList.length) {
+    if (date_from) query = query.gte('sale_date', date_from);
+    if (date_to)   query = query.lte('sale_date', date_to);
+  }
   // Payout section filters — DP Status (pending/paid/reverted) and the manual
   // Payout Status yes/no. Harmless for any caller; only the superadmin UI
   // exposes controls that send these.
@@ -1071,10 +1076,15 @@ router.get('/sales', asyncHandler(async (req, res) => {
   // Read from retention_cases (the desk never writes a sale), newest first.
   if (supportStatusList.length) {
     const { data: cs, error: csErr } = await supabaseAdmin.from('retention_cases')
-      .select('sale_id').in('status', supportStatusList).not('sale_id', 'is', null)
+      .select('sale_id, updated_at').in('status', supportStatusList).not('sale_id', 'is', null)
       .order('updated_at', { ascending: false }).limit(SUPPORT_FILTER_MAX);
     if (csErr) return res.status(500).json({ error: csErr.message });
-    const ids = [...new Set((cs || []).map(c => c.sale_id))];
+    // The date range, on the day the case last changed (US Eastern, like the desk).
+    const etDay = (v) => new Date(v).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const from = date_from ? String(date_from).slice(0, 10) : null;
+    const to = date_to ? String(date_to).slice(0, 10) : null;
+    const inRange = (c) => { if (!from && !to) return true; const d = etDay(c.updated_at); return (!from || d >= from) && (!to || d <= to); };
+    const ids = [...new Set((cs || []).filter(inRange).map(c => c.sale_id))];
     query = ids.length ? query.in('id', ids) : query.eq('id', '00000000-0000-0000-0000-000000000000');
   }
   query = applySaleSearch(query);

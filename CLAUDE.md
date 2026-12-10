@@ -2067,5 +2067,7 @@ on each row of the page (latest case wins; best-effort). SalesTab: an
 the export params and Clear all) and a "Support: Saved" pill beside the status.
 - The filter is `id IN (case sale ids)`, newest 1,000 cases. Read-only: the
   desk still never writes a sale.
-- It is ANDed with the tab's date range, which opens on THIS MONTH by sale
-  date: 4 of 18 saved policies were sold this month on the day it shipped.
+- **Under the support filter the date range is the day the CASE last changed
+  (ET), not `sale_date`.** By sale date "This month" showed 4 of 18 saved
+  policies -- a policy saved this month was sold months ago. The sale-date
+  filter is skipped while `support_status` is set.
