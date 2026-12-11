@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useCallback, useMemo } from 'react';
+﻿import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useHistoryTab } from '../hooks/useHistoryTab';
 import { useShellLayout } from '../hooks/useShellLayout';
 import { Shield, Building2, Clock, FileText, ArrowRight, PhoneCall, Star, Hash, CalendarDays, Info, ListChecks, ScrollText, HelpCircle, ClipboardCheck, CreditCard, Headphones, ClipboardList , GraduationCap } from 'lucide-react';
@@ -202,13 +202,24 @@ const ComplianceShell = () => {
   // focus target → jump to the matching tab so the record is in view + the row
   // self-highlights (useFocusHighlight) for ~5s.
   const focus = useNavFocus();
+  // ONE jump per notification. TABS is rebuilt on every render (its memo
+  // depends on isEnabledStrict / hasPermission, which are new functions each
+  // render), so this effect runs on every render -- and the focus target lives
+  // for five minutes. Without the guard, every tab the user clicked in those
+  // five minutes was pulled straight back to the notification's tab. It only
+  // showed once "sale awaiting review" / "sale approved" actually reached the
+  // bell (2026-12-11); before that there was rarely a sale notification to click.
+  const jumpedFor = useRef(null);
   useEffect(() => {
     if (!focus) return;
+    if (jumpedFor.current === focus.ts) return;
     // batch + qa were missing: this shell has both tabs, so a batch_received or
     // qa_review notification resolved to a kind nobody here consumed.
     const KIND_TAB = { sale: 'sales', transfer: 'transfers', callback: 'callbacks', number: 'numbers', batch: 'batches', qa: 'qa_admin' };
     const tab = KIND_TAB[focus.kind];
-    if (tab && TABS.some(t => t.key === tab)) setActiveTab(tab);
+    // Marked done only once the tab exists: TABS can still be loading on a cold open.
+    if (tab && TABS.some(t => t.key === tab)) { jumpedFor.current = focus.ts; setActiveTab(tab); }
+    else if (!tab) jumpedFor.current = focus.ts;
   }, [focus, TABS]);
   const [companyList, setCompanyList] = useState([]);
   const [loadingCo, setLoadingCo]   = useState(false);

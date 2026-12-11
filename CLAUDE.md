@@ -2136,6 +2136,17 @@ No migration. A SPIFF had NO notification of any kind. `utils/spiffNotifier.js`:
 - State on the day: 9 campaigns, all `sales`, none open (newest ended
   2026-10-01; `status` stays 'active' after the window, by design).
 
+### A notification jump happens ONCE (2026-12-11)
+Reported as "after a sale is approved the tab switching does not work".
+ComplianceShell's deep-link effect depended on `[focus, TABS]`; `TABS` is
+rebuilt on every render (its memo depends on `isEnabledStrict` /
+`hasPermission`, new functions each render) and a focus target lives 5 minutes
+(`NAV_TTL_MS`). So for five minutes after clicking a sale notification, every
+tab click was pulled back to Sales. It surfaced the day sale notifications
+started reaching the bell. Fix: a `jumpedFor` ref keyed on `focus.ts`.
+ManagerShell / StaffShell / AdminPanel depend on `[focus]` alone and were
+never affected. Any new deep-link effect must be once-per-`focus.ts`.
+
 ### Compliance Sales: the support desk's result is a filter and a badge (2026-12-10)
 No migration. `GET /compliance/sales` takes `support_status` (comma list of
 `in_progress` / `saved` / `lost`, mapped to `retention_cases.status`
