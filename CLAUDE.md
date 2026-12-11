@@ -2147,6 +2147,29 @@ started reaching the bell. Fix: a `jumpedFor` ref keyed on `focus.ts`.
 ManagerShell / StaffShell / AdminPanel depend on `[focus]` alone and were
 never affected. Any new deep-link effect must be once-per-`focus.ts`.
 
+### Add Another Car, audited (2026-12-11)
+No migration. `SaleForm` `extraCars` -> `POST /sales` `additional_cars`: one sale
+row per car, one `sale_group_id` per submit, per-car fields =
+`form_fields.repeats_per_car` (15 today: VIN, year/make/model, miles, client,
+plan, payments, Monthly_Date, reference no, duration, disposition, sale date).
+Live state: 194 bundles / 407 sales, every one on one transfer with its own
+reference no; client and sale date land per car (the denormalising trigger
+reads each row's own `form_data`); the payment confirmation is stored once per
+sale of the bundle. `PolicyNumber` is NOT per car: car #2+ gets none until
+someone edits that sale.
+- **The cars of one submit are checked against each other** (form + server):
+  the same Reference No twice was a raw 500 from the unique index; the same
+  VIN for the same client twice is one car keyed twice, and the VIN rule (091)
+  silently retired one of the two -- 6 of 194 bundles. Same VIN under a
+  DIFFERENT client is still allowed.
+- **Post-date on ANY car asks for the charging date** (`anyPostDate`); before,
+  only car #1's disposition was read. The server puts `charge_at` only on the
+  post-dated cars of the bundle.
+- Not changed: the DUP_FINGERPRINT check against the transfer's EARLIER sales
+  still reads car #1 only, and the transfer is marked completed before the
+  guards run (a refused sale leaves it completed until the retry; 1 such
+  transfer in 30 days).
+
 ### Compliance Sales: the support desk's result is a filter and a badge (2026-12-10)
 No migration. `GET /compliance/sales` takes `support_status` (comma list of
 `in_progress` / `saved` / `lost`, mapped to `retention_cases.status`

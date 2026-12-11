@@ -589,6 +589,29 @@ router.post(
     // bouncing off the mig 077 unique index with a generic 23505.
     const refsToCheck = [reference_no, ...(Array.isArray(additional_cars) ? additional_cars.map(c => c.reference_no) : [])]
       .map(r => String(r || '').trim()).filter(Boolean);
+    // MULTI-CAR: the cars of ONE submit are checked against each other too.
+    // Two cars sharing a Reference No hit the unique index and came back as a
+    // raw 500; the same VIN for the same client on two cars is one car keyed
+    // twice, and the VIN rule (mig 091) then silently retires one of the sales
+    // -- 6 of 194 bundles had been saved that way.
+    if (Array.isArray(additional_cars) && additional_cars.length) {
+      const lower = refsToCheck.map(r => r.toLowerCase());
+      const dupRef = refsToCheck.find((r, i) => lower.indexOf(r.toLowerCase()) !== i);
+      if (dupRef) {
+        return res.status(409).json({ error: `Reference No "${dupRef}" is on two of the cars in this sale. Each car needs its own.`, code: 'REF_COLLISION' });
+      }
+      const seen = new Set();
+      const cars = [{ car_vin, client_name }, ...additional_cars.map(c => ({ car_vin: c.car_vin, client_name: c.client_name || client_name }))];
+      for (const c of cars) {
+        const vin = String(c.car_vin || '').trim().toUpperCase();
+        if (!vin) continue;
+        const key = `${vin}|${String(c.client_name || '').trim().toLowerCase()}`;
+        if (seen.has(key)) {
+          return res.status(409).json({ error: `VIN ${vin} is on two of the cars in this sale for the same client. Each car needs its own VIN.`, code: 'DUP_FINGERPRINT' });
+        }
+        seen.add(key);
+      }
+    }
     if (refsToCheck.length) {
       const { data: collisions } = await supabaseAdmin
         .from('sales').select('id, reference_no, customer_name, sale_date')
@@ -798,6 +821,9 @@ router.post(
       monthly_payment:  car.monthly_payment  || null,
       payment_due_note: car.payment_due_note || null,
       reference_no:     car.reference_no     || generateReferenceNo(),
+      // The charging date belongs to the POST-DATED cars only: a normal sale
+      // riding in the same submit must not get a charge reminder.
+      charge_at:        isPostDateDispo(car.closer_disposition) ? (charge_at || null) : null,
       form_data:        titleCaseFormData(expandStateInFormData(car.form_data || form_data)) || null,
       closer_disposition: car.closer_disposition || null,
     });

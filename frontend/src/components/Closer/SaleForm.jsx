@@ -340,6 +340,15 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
     return Object.fromEntries(Object.entries(formData).filter(([k]) => !carNames.has(k)));
   })();
 
+  // The disposition of ONE car's values (car #1 = formData, the rest = extraCars[i]).
+  const dispoOf = (values) => {
+    const f = fields.find(x => x.field_type === 'sale_disposition' || x.field_type === 'sale_status');
+    return f ? (values?.[f.name] || '') : '';
+  };
+  // Post-date on ANY car asks for the charging date: before, only car #1 was
+  // looked at, so a post-dated second car was sent with no date and no reminder.
+  const anyPostDate = isPostDateDispo(dispoOf(formData)) || extraCars.some(c => isPostDateDispo(dispoOf(c)));
+
   const validate = () => {
     const e = {};
     // First car + personal fields live in formData
@@ -355,10 +364,32 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
     // Vehicle sanity guard (catches shifted columns: bad year / numeric make).
     Object.assign(e, vehicleFieldIssues(fields, formData));
     extraCars.forEach((car, i) => Object.assign(e, vehicleFieldIssues(carFields, car, `x${i}:`)));
+    // One car keyed twice. The same VIN for the same client on two cars is a
+    // copy mistake (the VIN rule would silently retire one of the two sales),
+    // and a Reference No can exist only once.
+    {
+      const vinField = carFields.find(f => /^(car_?)?vin$/i.test(f.name));
+      const refField = carFields.find(f => f.field_type === 'sale_reference_no');
+      const cliField = fields.find(f => f.field_type === 'sale_client');
+      const all = [formData, ...extraCars];
+      const norm = (v) => String(v || '').trim().toUpperCase();
+      extraCars.forEach((car, i) => {
+        for (let j = 0; j <= i; j++) {            // every car before this one
+          const other = all[j];
+          if (vinField && norm(car[vinField.name]) && norm(car[vinField.name]) === norm(other[vinField.name])
+              && (!cliField || norm(car[cliField.name] ?? formData[cliField.name]) === norm(other[cliField.name] ?? formData[cliField.name]))) {
+            e[`x${i}:${vinField.name}`] = `Same VIN as vehicle #${j + 1}. Each car needs its own VIN.`;
+          }
+          if (refField && norm(car[refField.name]) && norm(car[refField.name]) === norm(other[refField.name])) {
+            e[`x${i}:${refField.name}`] = `Same Reference No as vehicle #${j + 1}.`;
+          }
+        }
+      });
+    }
     // Post-date disposition requires a charging date/time so the reminder fires.
     const df = fields.find(f => f.field_type === 'sale_disposition' || f.field_type === 'sale_status');
     const dv = df ? (formData[df.name] || '') : '';
-    if (isPostDateDispo(dv) && !chargeAt) e.__charge_at = 'Pick a charging date & time';
+    if (anyPostDate && !chargeAt) e.__charge_at = 'Pick a charging date & time';
     // The Sale Date can't be in the future for a normal sale — only a Post Date
     // disposition allows it. (Backup to the picker's max — covers a stale future
     // value left over from flipping disposition.)
@@ -389,6 +420,7 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
       payment_due_note: dynVal('sale_payment_due_note')           || null,
       reference_no:     dynVal('sale_reference_no')               || null,
       closer_disposition: dynVal('sale_disposition') || dynVal('sale_status') || null,
+      client_name:      dynVal('sale_client') || null,   // the server's same-car check needs it
       form_data:        values,
     };
   };
@@ -428,7 +460,9 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
       closer_disposition:  dynVal('sale_disposition') || dynVal('sale_status') || null,
       // Charge date only travels when the post-date disposition is selected;
       // otherwise null so flipping a sale back to "sale" clears the schedule.
-      charge_at: isPostDateDispo(dynVal('sale_disposition') || dynVal('sale_status'))
+      // Any car post-dated = the date travels; the server puts it only on the
+      // post-dated cars.
+      charge_at: anyPostDate
         ? (chargeAt ? new Date(chargeAt).toISOString() : null)
         : null,
       // One extra sale per additional car. Strip car-field values from the shared
@@ -838,7 +872,7 @@ const SaleForm = ({ user, transfer = null, existingSale = null, onSubmit, isLoad
       {(() => {
         const df = fields.find(f => f.field_type === 'sale_disposition' || f.field_type === 'sale_status');
         const dv = df ? (formData[df.name] || '') : '';
-        if (!isPostDateDispo(dv)) return null;
+        if (!isPostDateDispo(dv) && !anyPostDate) return null;
         return (
           <div className="mb-5 rounded-xl p-4"
             style={{ border: '1px solid var(--color-warning-300, #fcd34d)', backgroundColor: 'var(--color-warning-50, #fffbeb)' }}>
