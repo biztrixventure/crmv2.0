@@ -4,6 +4,10 @@ const { supabaseAdmin } = require('../config/database');
 const { asyncHandler } = require('../middleware/errorHandler');
 // Auth middleware is applied in server.js
 const { hasPermission, isSuperAdmin, getUserCompanies, assignUserToCompany } = require('../models/helpers');
+// A readonly admin READS companies like a superadmin, inside the companies
+// their governance allows. They have no company assignment, so every
+// "superadmin or member" read answered them with nothing.
+const { isReadonly, readonlyAllowedCompanyIds, scopeToCompanies, roReadsCompany } = require('../utils/readonlyGovernance');
 const logger = require('../utils/logger');
 const { excludePostDate, POST_DATE_ILIKE } = require('../utils/postDate');
 
@@ -19,10 +23,11 @@ router.get(
 
     try {
       // SuperAdmin sees all, others see only their companies
-      if (req.user.role === "superadmin") {
-        const { data, error } = await supabaseAdmin
+      if (req.user.role === "superadmin" || isReadonly(req)) {
+        const { data, error } = await scopeToCompanies(supabaseAdmin
           .from("companies")
-          .select("id, name, slug, logo_url, logo_light_url, logo_dark_url, is_active, company_type, internal_timezone, currency, created_at")
+          .select("id, name, slug, logo_url, logo_light_url, logo_dark_url, is_active, company_type, internal_timezone, currency, created_at"),
+          await readonlyAllowedCompanyIds(req), 'id')
           .order("name");
 
         if (error) {
@@ -53,12 +58,13 @@ router.get(
     logger.info('GET_AVAILABLE_COMPANIES', 'Fetching available companies for assignment');
 
     try {
-      if (userRole === 'superadmin') {
+      if (userRole === 'superadmin' || isReadonly(req)) {
         // SuperAdmin sees all active companies
-        const { data, error } = await supabaseAdmin
+        const { data, error } = await scopeToCompanies(supabaseAdmin
           .from('companies')
           .select('id, name, slug, is_active, company_type')
-          .eq('is_active', true)
+          .eq('is_active', true),
+          await readonlyAllowedCompanyIds(req), 'id')
           .order('name');
 
         if (error) {
@@ -197,6 +203,7 @@ router.get(
       const userCompanies = await getUserCompanies(userId);
       if (
         req.user.role !== "superadmin" &&
+        !(await roReadsCompany(req, id)) &&
         !userCompanies.some((c) => c.id === id)
       ) {
         return res.status(403).json({ error: "You don't have access to this company" });
@@ -379,6 +386,7 @@ router.get(
       const userCompanies = await getUserCompanies(userId);
       if (
         req.user.role !== "superadmin" &&
+        !(await roReadsCompany(req, companyId)) &&
         !userCompanies.some((c) => c.id === companyId)
       ) {
         return res.status(403).json({ error: "You don't have access to this company" });
