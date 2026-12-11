@@ -138,6 +138,10 @@ router.get('/', asyncHandler(async (req, res) => {
       via_env:      envSet.has(e),
       via_metadata: u.app_metadata?.role === 'readonly_admin',
       via_role:     assignedUserIds.has(u.id),
+      first_name:   u.user_metadata?.first_name || null,
+      last_name:    u.user_metadata?.last_name || null,
+      // Sign-in paused by a superadmin (PUT /:userId/suspend).
+      suspended:    !!(u.banned_until && new Date(u.banned_until) > new Date()),
       // EFFECTIVE values = per-user override ← role-default template ← hardcoded
       // default (mirrors resolveGovernance), so the manager displays exactly what
       // the server enforces — never a misleading "parity" for a restricted RO.
@@ -233,6 +237,86 @@ router.put('/:userId/label', asyncHandler(async (req, res) => {
   }
   logger.success('READONLY_ADMIN_LABEL', `Set display label for ${userId}: ${label || '(cleared)'}`);
   res.json({ user_id: userId, display_role_label: label });
+}));
+
+// ── The account itself: name, email, password, pause ────────────────────────
+// A readonly admin has no company assignment, so the ordinary user routes
+// (keyed on an assignment id) cannot reach them. These are keyed on the auth
+// user id and refuse anyone who is not a readonly admin -- above all a
+// superadmin, whose password must never be settable from this screen.
+async function roTarget(userId) {
+  let target = null;
+  try {
+    const { data } = await supabaseAdmin.auth.admin.getUserById(userId);
+    target = data?.user || null;
+  } catch { /* falls through to 404 */ }
+  if (!target) return { error: 'User not found.', status: 404 };
+  const email = (target.email || '').toLowerCase();
+  const superEnv = new Set((process.env.SUPERADMIN_EMAIL || '')
+    .split(',').map(e => e.trim().toLowerCase()).filter(Boolean));
+  if (target.app_metadata?.role === 'superadmin' || superEnv.has(email)) {
+    return { error: 'This account is a superadmin, not a readonly admin.', status: 400 };
+  }
+  let isRo = target.app_metadata?.role === 'readonly_admin' || envReadonlyEmails().has(email);
+  if (!isRo) {
+    const { data: roles } = await supabaseAdmin.from('custom_roles').select('id').eq('level', 'readonly_admin');
+    if (roles?.length) {
+      const { data: ucr } = await supabaseAdmin.from('user_company_roles').select('id')
+        .eq('user_id', userId).eq('is_active', true).in('role_id', roles.map(r => r.id)).limit(1);
+      isRo = !!ucr?.length;
+    }
+  }
+  if (!isRo) return { error: 'This account is not a readonly admin.', status: 400 };
+  return { target };
+}
+
+router.put('/:userId/account', asyncHandler(async (req, res) => {
+  const { target, error, status } = await roTarget(req.params.userId);
+  if (error) return res.status(status).json({ error });
+  const first = String(req.body?.first_name ?? '').trim();
+  const last  = String(req.body?.last_name ?? '').trim();
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  if (!first) return res.status(400).json({ error: 'A first name is required.' });
+  if (first.length > 60 || last.length > 60) return res.status(400).json({ error: 'Name is too long (60 characters max per field).' });
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'That email address is not valid.' });
+
+  const patch = { user_metadata: { ...(target.user_metadata || {}), first_name: first, last_name: last } };
+  const emailChanged = !!email && email !== (target.email || '').toLowerCase();
+  if (emailChanged) { patch.email = email; patch.email_confirm = true; }
+  const { error: upErr } = await supabaseAdmin.auth.admin.updateUserById(target.id, patch);
+  if (upErr) return res.status(400).json({ error: upErr.message });
+  await supabaseAdmin.from('user_profiles').upsert({
+    user_id: target.id, first_name: first, last_name: last || null, updated_at: new Date().toISOString(),
+  }, { onConflict: 'user_id' });
+  logger.success('READONLY_ADMIN_ACCOUNT', `Updated account ${target.id}${emailChanged ? ' (email changed)' : ''}`, { by: req.user.id });
+  res.json({ user_id: target.id, first_name: first, last_name: last, email: emailChanged ? email : target.email });
+}));
+
+router.put('/:userId/password', asyncHandler(async (req, res) => {
+  const { target, error, status } = await roTarget(req.params.userId);
+  if (error) return res.status(status).json({ error });
+  const password = String(req.body?.password || '');
+  if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  const { error: upErr } = await supabaseAdmin.auth.admin.updateUserById(target.id, { password });
+  if (upErr) return res.status(400).json({ error: upErr.message });
+  logger.success('READONLY_ADMIN_PASSWORD', `Password reset for ${target.id}`, { by: req.user.id });
+  res.json({ user_id: target.id, ok: true });
+}));
+
+// Pause / resume sign-in. The role and every setting stay as they are, so
+// resuming puts the person back exactly where they were. A session already
+// open keeps working until its token runs out (up to an hour): Revoke is the
+// tool for removing the access itself.
+router.put('/:userId/suspend', asyncHandler(async (req, res) => {
+  const { target, error, status } = await roTarget(req.params.userId);
+  if (error) return res.status(status).json({ error });
+  const suspended = req.body?.suspended === true;
+  const { error: upErr } = await supabaseAdmin.auth.admin.updateUserById(target.id, {
+    ban_duration: suspended ? '876000h' : 'none',
+  });
+  if (upErr) return res.status(400).json({ error: upErr.message });
+  logger.success('READONLY_ADMIN_SUSPEND', `${suspended ? 'Paused' : 'Resumed'} sign-in for ${target.id}`, { by: req.user.id });
+  res.json({ user_id: target.id, suspended });
 }));
 
 // Role-wide default TEMPLATE applied to every RO under their per-user overrides.

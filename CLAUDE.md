@@ -2183,3 +2183,38 @@ the export params and Clear all) and a "Support: Saved" pill beside the status.
   (ET), not `sale_date`.** By sale date "This month" showed 4 of 18 saved
   policies -- a policy saved this month was sold months ago. The sale-date
   filter is skipped while `support_status` is set.
+
+### A readonly admin reads what a superadmin reads (2026-12-12)
+No migration. Reported as "Teams and Team Performance for the readonly admin".
+- **`isSuperAdmin(userId)` is FALSE for a readonly admin**, and they have no
+  company assignment, so any read gated on "superadmin OR company member"
+  refuses them. Teams answered 403 and Team Performance (`/quotas/report`)
+  opened empty with no company picker. Reads now also accept
+  `roReadsCompany(req, companyId)` (`utils/readonlyGovernance.js`): a readonly
+  admin, inside their governance companies. **Reads only** -- never put it on a
+  write path; `readonlyGuard` refuses writes before the route runs.
+  A new admin read that tests `isSuperAdmin` needs the same line.
+- `TeamManager` treated every non-manager as a team LEAD (tree rooted at the
+  teams they lead = nothing). A readonly admin now gets the whole tree and the
+  company picker; the edit buttons stay on `canManageTeams`.
+- **A tab missing from `config/adminTabs.js` cannot be granted**: an RO with a
+  chosen tab list only gets ids from that catalog. `quota_report` (sidebar
+  label "Team Performance") and `cc-qa` were in `navItems` but not there. Any
+  new `isSAorRO` nav item must be added to the catalog too.
+- Export areas gained `reports`, `support`, `qa`. The server gate keys on the
+  export's DATASET, so `AREA_OF_DATASET` maps a dataset to its switch
+  (`company_reports` -> `reports`, `support_retention` -> `support`, ...);
+  `exportAreaOff()` is the one test, used by `egressGuard` and `canExportArea`.
+- **The account itself** (Readonly Admins -> a person -> Account):
+  `PUT /readonly-admins/:userId/account` (name + sign-in email), `/password`,
+  `/suspend` (Supabase `ban_duration`; an open session lasts until its token
+  expires, up to an hour -- Revoke removes the access). All three go through
+  `roTarget()`, which refuses a superadmin and anyone who is not a readonly
+  admin. The ordinary user routes key on an assignment id and could not reach
+  these logins at all.
+- Role defaults can now set the hidden buttons too (the server already stored
+  `controls` in the template; the screen never sent it).
+- Still superadmin only, on purpose: Readonly Admins, User Control Center, Data
+  Egress, IP Access, Connections, VICIdial, Dialers (they hold keys or decide
+  who has access), and the tools whose servers refuse a readonly admin.
+- NOT clicked through in a browser; no readonly admin's settings were changed.

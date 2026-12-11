@@ -14,6 +14,7 @@ const logger = require('../utils/logger');
 const { isSuperAdmin, getUserRole, isCompanyMember, isCloserSideScope, getCompanyType } = require('../models/helpers');
 const { resolveTeamMemberIds, teamMetrics, invalidateTeamMemberCache } = require('../utils/teamMetrics');
 const { attachAttainment } = require('../utils/quotaMetrics');
+const { roReadsCompany } = require('../utils/readonlyGovernance');
 
 const router = express.Router();
 const MANAGER_LEVELS = ['company_admin', 'operations_manager'];
@@ -47,7 +48,7 @@ router.get('/company-members', asyncHandler(async (req, res) => {
   // compliance_manager reads every company read-only (same rule as the rest of
   // the Compliance shell) — needed so it can pick a roster to assign a quiz to
   // outside its own home company.
-  if (!(await isSuperAdmin(req.user.id)) && req.user.role !== 'compliance_manager' && !(await isCompanyMember(req.user.id, companyId))) {
+  if (!(await isSuperAdmin(req.user.id)) && req.user.role !== 'compliance_manager' && !(await roReadsCompany(req, companyId)) && !(await isCompanyMember(req.user.id, companyId))) {
     return res.status(403).json({ error: 'Not a member of this company' });
   }
   const { data: ucr } = await supabaseAdmin.from('user_company_roles')
@@ -69,7 +70,7 @@ router.get('/', asyncHandler(async (req, res) => {
   const companyId = req.query.company_id;
   if (!companyId) return res.status(400).json({ error: 'company_id required' });
   // Same compliance_manager cross-company read exception as /company-members above.
-  if (!(await isSuperAdmin(req.user.id)) && req.user.role !== 'compliance_manager' && !(await isCompanyMember(req.user.id, companyId))) {
+  if (!(await isSuperAdmin(req.user.id)) && req.user.role !== 'compliance_manager' && !(await roReadsCompany(req, companyId)) && !(await isCompanyMember(req.user.id, companyId))) {
     return res.status(403).json({ error: 'Not a member of this company' });
   }
   const { data: teams } = await supabaseAdmin.from('teams').select('*')
@@ -191,7 +192,7 @@ router.get('/:id/report', asyncHandler(async (req, res) => {
   if (!team) return res.status(404).json({ error: 'Team not found' });
   const isLead = team.lead_user_id === req.user.id;
   const isMember = !!(await supabaseAdmin.from('team_members').select('id').eq('team_id', team.id).eq('user_id', req.user.id).maybeSingle()).data;
-  if (!(await canManageCompany(req, team.company_id)) && !isLead && !isMember) return res.status(403).json({ error: 'Not allowed' });
+  if (!(await canManageCompany(req, team.company_id)) && !isLead && !isMember && !(await roReadsCompany(req, team.company_id))) return res.status(403).json({ error: 'Not allowed' });
   const from = req.query.from || null, to = req.query.to || null;
   const includeSub = req.query.includeSub !== 'false';   // flexibility: this-team-only vs full rollup
   const ids = await resolveTeamMemberIds(team.id, { includeSub, companyId: team.company_id });

@@ -14,7 +14,7 @@
 // ============================================================================
 const { supabaseAdmin } = require('../config/database');
 const logger = require('./logger');
-const { resolveGovernance } = require('./readonlyGovernance');
+const { resolveGovernance, exportAreaOff } = require('./readonlyGovernance');
 
 const LIMIT_FIELDS = ['max_rows_per_export', 'max_exports_per_day', 'max_recording_minutes_per_day'];
 
@@ -170,7 +170,7 @@ async function enforceEgress({ user, actionType, dataset, surface, rowCount, dur
   if (user?.role === 'readonly_admin') {
     try {
       const gov = await resolveGovernance(user.id);
-      const areaOff = dataset && gov.export && gov.export[dataset] === false;
+      const areaOff = exportAreaOff(gov.export, dataset);
       if (gov.flags?.can_export === false || areaOff) {
         return deny('Exports are disabled for your account for this data area.', 0);
       }

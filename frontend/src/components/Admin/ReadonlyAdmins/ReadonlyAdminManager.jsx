@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Shield, Plus, Trash2, Save, RotateCcw, AlertTriangle, Mail, User as UserIcon,
   Eye, EyeOff, Info, Lock, Send, Skull, Building2, Download, Activity, ChevronDown, Sliders,
+  KeyRound, PauseCircle, PlayCircle,
 } from 'lucide-react';
 import client from '../../../api/client';
 import {
@@ -44,6 +45,7 @@ const EXPORT_AREA_LABEL = {
   sales: 'Sales', transfers: 'Transfers', callbacks: 'Callbacks',
   customer_profile: 'Customer Profiles', numbers: 'Numbers', data_analyzer: 'Data Analyzer',
   company_data: 'Company Data', chat: 'Chat Transcripts', reviews: 'QA Reviews',
+  reports: 'Company Reports', support: 'Support Reports', qa: 'QA Department',
 };
 
 const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -297,6 +299,7 @@ export default function ReadonlyAdminManager() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 flex-shrink-0 flex-wrap">
+                  {u.suspended && <Badge color="#fee2e2" text="#b91c1c" title="Sign-in is paused">Paused</Badge>}
                   {u.via_env && <Badge color="#fef3c7" text="#92400e" title="READONLY_ADMIN_EMAIL env">ENV</Badge>}
                   {u.via_role && <Badge color="#dcfce7" text="#166534" title="custom_roles assignment">ROLE</Badge>}
                   <Badge color="var(--color-bg-secondary)" text="var(--color-text-secondary)">{(e.allowed ?? server.allowed) === null ? 'All tabs' : `${(e.allowed || []).length} tabs`}</Badge>
@@ -308,6 +311,11 @@ export default function ReadonlyAdminManager() {
 
               {expanded && (
                 <div className="px-4 pb-4 space-y-4 border-t" style={{ borderColor: 'var(--color-border)' }}>
+                  {/* The account itself */}
+                  <Section icon={<UserIcon size={12} />} title="Account">
+                    <AccountPanel user={u} onDone={load} onError={setErr} />
+                  </Section>
+
                   {/* Tabs */}
                   <Section icon={<Eye size={12} />} title="Sidebar tabs">
                     <div className="flex items-center gap-2 mb-2 flex-wrap">
@@ -520,12 +528,74 @@ function ActivityTimeline({ rows, onRefresh }) {
   );
 }
 
+// ── the login itself: name, email, password, pause ──────────────────────────
+// A readonly admin belongs to no company, so the ordinary user screens (which
+// work on a company assignment) cannot reach these. Each button saves at once.
+function AccountPanel({ user, onDone, onError }) {
+  const [first, setFirst] = useState(user.first_name || (user.name || '').split(' ')[0] || '');
+  const [last, setLast]   = useState(user.last_name || (user.name || '').split(' ').slice(1).join(' ') || '');
+  const [email, setEmail] = useState(user.email || '');
+  const [pw, setPw]       = useState('');
+  const [busy, setBusy]   = useState('');
+  const [note, setNote]   = useState('');
+  const run = async (key, fn, okText) => {
+    setBusy(key); setNote(''); onError('');
+    try { await fn(); setNote(okText); await onDone(); }
+    catch (e) { onError(e.response?.data?.error || 'That did not save.'); }
+    finally { setBusy(''); }
+  };
+  const saveAccount = () => {
+    if (email.trim().toLowerCase() !== (user.email || '').toLowerCase()
+      && !window.confirm(`Change the sign-in email to ${email.trim()}?\n\nThey will sign in with the new address from now on.`)) return;
+    run('account', () => client.put(`readonly-admins/${user.id}/account`, { first_name: first, last_name: last, email }), 'Account saved.');
+  };
+  const savePassword = () => {
+    if (pw.length < 8) { onError('Password must be at least 8 characters.'); return; }
+    run('pw', async () => { await client.put(`readonly-admins/${user.id}/password`, { password: pw }); setPw(''); }, 'Password changed. Give them the new one.');
+  };
+  const togglePause = () => {
+    const next = !user.suspended;
+    if (next && !window.confirm(`Pause sign-in for ${user.email}?\n\nThey cannot sign in until you resume it. Their settings are kept. A session that is already open can keep working for up to an hour.`)) return;
+    run('pause', () => client.put(`readonly-admins/${user.id}/suspend`, { suspended: next }), next ? 'Sign-in paused.' : 'Sign-in resumed.');
+  };
+  const btn = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border disabled:opacity-40';
+  const btnStyle = { borderColor: 'var(--color-border)', color: 'var(--color-text)', backgroundColor: 'var(--color-surface)' };
+  return (
+    <div className="rounded-lg p-3 space-y-3" style={{ backgroundColor: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <label className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>First name
+          <input value={first} onChange={e => setFirst(e.target.value)} className="input text-sm w-full mt-1" />
+        </label>
+        <label className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Last name
+          <input value={last} onChange={e => setLast(e.target.value)} className="input text-sm w-full mt-1" />
+        </label>
+        <label className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Sign-in email
+          <input type="email" value={email} onChange={e => setEmail(e.target.value)} className="input text-sm w-full mt-1" />
+        </label>
+      </div>
+      <div className="flex items-end gap-2 flex-wrap">
+        <button onClick={saveAccount} disabled={busy !== ''} className={btn} style={btnStyle}><Save size={12} /> {busy === 'account' ? 'Saving…' : 'Save name & email'}</button>
+        <label className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>New password
+          <input type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="at least 8 characters" autoComplete="new-password" className="input text-sm mt-1 block" />
+        </label>
+        <button onClick={savePassword} disabled={busy !== '' || !pw} className={btn} style={btnStyle}><KeyRound size={12} /> {busy === 'pw' ? 'Saving…' : 'Set password'}</button>
+        <button onClick={togglePause} disabled={busy !== ''} className={btn}
+          style={user.suspended ? btnStyle : { borderColor: 'var(--color-error-300, #fca5a5)', color: 'var(--color-error-700, #b91c1c)', backgroundColor: 'var(--color-error-50, #fef2f2)' }}>
+          {user.suspended ? <><PlayCircle size={12} /> Resume sign-in</> : <><PauseCircle size={12} /> Pause sign-in</>}
+        </button>
+      </div>
+      {note && <p className="text-[11px]" style={{ color: 'var(--color-success-700, #15803d)' }}>{note}</p>}
+    </div>
+  );
+}
+
 // ── role-wide default template editor ───────────────────────────────────────
 function RoleDefaultsPanel({ initial, companies, exportAreas, groupedTabs, onSaved, onError }) {
   const [tabs, setTabs] = useState(initial?.tabs ?? null);           // null = parity
   const [flags, setFlags] = useState({ ...DEFAULT_FLAGS, ...(initial?.flags || {}) });
   const [comp, setComp] = useState(initial?.companies ?? null);      // null = parity
   const [exp, setExp] = useState(initial?.export || {});
+  const [controls, setControls] = useState(Array.isArray(initial?.controls) ? initial.controls : []);   // hidden buttons
   const [saving, setSaving] = useState(false);
   const toggleTab = (tid) => setTabs(s => {
     const base = s === null ? RO_PARITY_TAB_IDS.slice() : s;
@@ -533,7 +603,7 @@ function RoleDefaultsPanel({ initial, companies, exportAreas, groupedTabs, onSav
   });
   const save = async () => {
     setSaving(true);
-    try { await client.put('readonly-admins/defaults', { tabs, flags, companies: comp, export: exp }); onSaved(); }
+    try { await client.put('readonly-admins/defaults', { tabs, flags, companies: comp, export: exp, controls }); onSaved(); }
     catch (e) { onError(e.response?.data?.error || 'Save defaults failed.'); }
     finally { setSaving(false); }
   };
@@ -572,6 +642,9 @@ function RoleDefaultsPanel({ initial, companies, exportAreas, groupedTabs, onSav
           const base = s === null ? companies.map(c => c.id) : s;
           return base.includes(cid) ? base.filter(x => x !== cid) : [...base, cid];
         })} onAll={() => setComp(null)} onNone={() => setComp([])} />
+      </Section>
+      <Section icon={<Sliders size={12} />} title="Default buttons & actions">
+        <ControlsMatrix disabled={controls} onToggle={(k) => setControls(s => s.includes(k) ? s.filter(x => x !== k) : [...s, k])} />
       </Section>
       <div className="flex justify-end">
         <button onClick={save} disabled={saving} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold text-white disabled:opacity-40" style={{ background: 'var(--gradient-sidebar)' }}><Save size={13} /> {saving ? 'Saving…' : 'Save template'}</button>

@@ -49,7 +49,23 @@ const FLAG_KEYS = Object.keys(DEFAULT_FLAGS);
 const EXPORT_AREAS = [
   'sales', 'transfers', 'callbacks', 'customer_profile',
   'numbers', 'data_analyzer', 'company_data', 'chat', 'reviews',
+  // Company Reports, the support desk's reports and QA. Without these three a
+  // superadmin could not switch those downloads off short of the master switch.
+  'reports', 'support', 'qa',
 ];
+// An export names its DATASET; several datasets belong to one switch.
+const AREA_OF_DATASET = {
+  company_reports: 'reports', support_retention: 'support',
+  payouts: 'sales', callback_audit: 'callbacks', queue: 'sales',
+  users: 'company_data', company_members: 'company_data', customer: 'customer_profile',
+};
+// Is this dataset switched off in a resolved export config?
+function exportAreaOff(exportCfg, dataset) {
+  if (!dataset || !exportCfg) return false;
+  if (exportCfg[dataset] === false) return true;
+  const area = AREA_OF_DATASET[dataset];
+  return !!area && exportCfg[area] === false;
+}
 const allExportOn = () => Object.fromEntries(EXPORT_AREAS.map(a => [a, true]));
 
 function sanitizeFlags(input, base) {
@@ -160,8 +176,16 @@ async function canExportArea(req, dataset) {
   const gov = await resolveGovernance(req.user.id);
   if (gov.flags.can_export === false) return false;
   if (!dataset) return true;
-  const cfg = gov.export || {};
-  return cfg[dataset] !== false;   // absent/true = allowed
+  return !exportAreaOff(gov.export || {}, dataset);   // absent/true = allowed
+}
+
+// A readonly admin READS what a superadmin reads, inside their company scope.
+// Routes that test isSuperAdmin() for a read refuse them otherwise (a readonly
+// admin has no company assignment). Never use this for a write: readonlyGuard
+// refuses those before the route runs, and this must not become a second door.
+async function roReadsCompany(req, companyId) {
+  if (!isReadonly(req) || !companyId) return false;
+  return companyInScope(await readonlyAllowedCompanyIds(req), companyId);
 }
 
 // May this RO listen to / stream call recordings? Non-RO always true.
@@ -207,5 +231,6 @@ module.exports = {
   resolveGovernance, invalidateGovernance, isReadonly,
   readonlyAllowedCompanyIds, scopeToCompanies, companyInScope,
   hideFlagsFor, maskForReadonly, canExportArea, canViewRecordings,
+  exportAreaOff, roReadsCompany,
   logReadonlyActivity, bulkLogReadonlyActivity,
 };

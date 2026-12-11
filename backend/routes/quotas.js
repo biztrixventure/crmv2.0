@@ -44,6 +44,7 @@ async function sideIsCloser(req, companyId) {
 const { resolveTeamMemberIds, MEMBER_CACHE_NS } = require('../utils/teamMetrics');
 const { getCatalog, attachAttainment, attachMilestones, periodBounds, activitySeries } = require('../utils/quotaMetrics');
 const cache = require('../utils/cache');
+const { roReadsCompany, isReadonly, readonlyAllowedCompanyIds, companyInScope } = require('../utils/readonlyGovernance');
 
 const router = express.Router();
 const MANAGER_LEVELS = ['company_admin', 'operations_manager'];
@@ -96,6 +97,7 @@ async function writeScope(req, team) {
 async function canRead(req, team) {
   if (!team) return false;
   if (await canManageCompany(req, team.company_id)) return true;
+  if (await roReadsCompany(req, team.company_id)) return true;   // readonly admin: reads only
   if (team.lead_user_id === req.user.id) return true;
   const { data } = await supabaseAdmin.from('team_members')
     .select('id').eq('team_id', team.id).eq('user_id', req.user.id).maybeSingle();
@@ -190,7 +192,7 @@ router.get('/team/:teamId', asyncHandler(async (req, res) => {
 router.get('/company', asyncHandler(async (req, res) => {
   const companyId = await resolveScopedCompanyId(req);
   if (!companyId) return res.json({ quotas: [], teams: [] });
-  if (!(await isSuperAdmin(req.user.id)) && !(await isCompanyMember(req.user.id, companyId))) {
+  if (!(await isSuperAdmin(req.user.id)) && !(await roReadsCompany(req, companyId)) && !(await isCompanyMember(req.user.id, companyId))) {
     return res.status(403).json({ error: 'Not a member of this company' });
   }
   const { data: teams } = await supabaseAdmin.from('teams')
@@ -384,17 +386,27 @@ router.get('/report', asyncHandler(async (req, res) => {
   // picker — the picker only draws once the payload says who you are, so the
   // operator was locked out of every company at once. Fall back to the first
   // active company and always ship the list so they can switch.
-  const companyList = superadmin
+  // A readonly admin reads this page like a superadmin (every team of the
+  // company, the company picker), inside the companies they are allowed. They
+  // have no company of their own, so without this the page opened empty.
+  const roViewer = isReadonly(req);
+  const roAllowed = roViewer ? await readonlyAllowedCompanyIds(req) : null;
+  const seesAll = superadmin || roViewer;
+  const companyList = seesAll
     ? ((await supabaseAdmin.from('companies').select('id, name, company_type')
         .eq('is_active', true).order('name')).data || [])
+        .filter(c => companyInScope(roAllowed, c.id))
     : [];
   let companyId = await resolveScopedCompanyId(req);
-  if (!companyId && superadmin) companyId = companyList[0]?.id || null;
+  if (!companyId && seesAll) companyId = companyList[0]?.id || null;
+  if (roViewer && companyId && !companyInScope(roAllowed, companyId)) {
+    return res.status(403).json({ error: 'This company is outside your access.' });
+  }
 
   if (!companyId) {
-    return res.json({ scope: 'none', superadmin, companies: superadmin ? companyList : undefined, teams: [], members: [], series: [], totals: null, unallocated_count: 0 });
+    return res.json({ scope: 'none', superadmin, companies: seesAll ? companyList : undefined, teams: [], members: [], series: [], totals: null, unallocated_count: 0 });
   }
-  if (!superadmin && !(await isCompanyMember(req.user.id, companyId))) {
+  if (!seesAll && !(await isCompanyMember(req.user.id, companyId))) {
     return res.status(403).json({ error: 'Not a member of this company' });
   }
 
@@ -415,7 +427,7 @@ router.get('/report', asyncHandler(async (req, res) => {
   let teams = allTeams || [];
   let scope = 'company';
   let selfOnly = false;
-  if (!manager) {
+  if (!manager && !roViewer) {
     const led = teams.filter(t => t.lead_user_id === req.user.id);
     if (led.length) { teams = led; scope = 'team'; }
     else {
@@ -430,7 +442,7 @@ router.get('/report', asyncHandler(async (req, res) => {
     // who lands on a company with no teams loses the switcher and is stranded.
     return res.json({
       scope, side: closerSide ? 'closer' : 'fronter', company_id: companyId,
-      can_manage: manager, superadmin, companies: superadmin ? companyList : undefined,
+      can_manage: manager, superadmin, companies: seesAll ? companyList : undefined,
       range: { from, to }, teams: [], members: [], series: [], totals: null, unallocated_count: 0,
     });
   }
@@ -517,7 +529,7 @@ router.get('/report', asyncHandler(async (req, res) => {
     scope, side: closerSide ? 'closer' : 'fronter', company_id: companyId,
     range: { from, to },
     can_manage: manager, superadmin,
-    companies: superadmin ? companyList : undefined,
+    companies: seesAll ? companyList : undefined,
     teams: teamRows,
     members: memberRows.sort((a, b) => (b.transfers - a.transfers) || (b.sales_won - a.sales_won)),
     series: activity.days,

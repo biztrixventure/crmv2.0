@@ -86,7 +86,10 @@ export default function TeamManager() {
     () => new Set(teams.filter(t => t.lead_user_id === user?.id).map(t => t.id)),
     [teams, user?.id],
   );
-  const leadMode = !canManageTeams;
+  // A readonly admin sees what a superadmin sees -- the whole tree and the
+  // company picker -- with no editing (canManageTeams stays false for them).
+  // They lead no team, so lead mode drew them an empty panel.
+  const leadMode = !canManageTeams && user?.role !== 'readonly_admin';
   // A lead may edit their own team only where the manager granted it. Computed
   // per team, not per user: one person can lead two teams with different grants.
   const mayEdit = (t) => canManageTeams || (ledTeamIds.has(t.id) && t.lead_can_edit);

@@ -239,7 +239,7 @@ export default function QuotaReport({ embedded = false }) {
         subtitle={`${scopeLabel} · ${fronter ? 'fronter company — judged on leads sent and the deals they produced' : 'closer company — judged on deals closed'}${range ? ` · ${range.from} → ${range.to}` : ''}`}
         actions={
           <>
-            {data?.superadmin && (data.companies || []).length > 0 && (
+            {(data?.companies || []).length > 0 && (
               <ThemedSelect value={companyId} onChange={e => setCompanyId(e.target.value)} className="input min-w-[180px]" style={{ fontSize: 12 }}>
                 {(data.companies || []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </ThemedSelect>
