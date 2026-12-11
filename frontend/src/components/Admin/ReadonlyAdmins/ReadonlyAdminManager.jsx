@@ -49,11 +49,24 @@ const EXPORT_AREA_LABEL = {
 };
 
 const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const sameSet = (a, b) => eq([...(a || [])].sort(), [...(b || [])].sort());
+
+// "Viewer" preset: sees the whole panel except the settings screens, cannot
+// export, and every Delete button is gone. Nothing is ticked under "What they
+// may change", so the account stays read-only until the operator ticks it.
+const VIEWER_HIDDEN_TABS = ['business-rules', 'features'];
+const viewerPreset = (flags) => ({
+  allowed:  RO_PARITY_TAB_IDS.filter(id => !VIEWER_HIDDEN_TABS.includes(id)),
+  flags:    { ...DEFAULT_FLAGS, ...(flags || {}), can_export: false },
+  controls: ALL_CONTROL_KEYS.filter(k => /delete/.test(k)),
+  writes:   [],
+});
 
 export default function ReadonlyAdminManager() {
   const [list, setList]         = useState([]);
   const [companies, setCompanies] = useState([]);
   const [exportAreas, setExportAreas] = useState([]);
+  const [writeAreas, setWriteAreas] = useState([]);
   const [roleDefaults, setRoleDefaults] = useState(null);
   const [loading, setLoading]   = useState(false);
   const [err, setErr]           = useState('');
@@ -83,6 +96,7 @@ export default function ReadonlyAdminManager() {
       setList(data?.readonly_admins || []);
       setExportAreas(data?.export_areas || Object.keys(EXPORT_AREA_LABEL));
       setRoleDefaults(data?.role_defaults || null);
+      setWriteAreas(data?.write_areas || []);
       const rawCos = Array.isArray(cos.data) ? cos.data : (cos.data?.companies || []);
       setCompanies(rawCos.map(c => ({ id: c.id, name: c.name })).filter(c => c.id));
     } catch (e) {
@@ -102,6 +116,7 @@ export default function ReadonlyAdminManager() {
           companies: u.companies || null,
           export:    { ...(u.export || {}) },
           controls:  Array.isArray(u.controls) ? u.controls : [],   // disabled action keys
+          writes:    Array.isArray(u.writes) ? u.writes : [],        // what they may change
           display_role_label: u.display_role_label || '',           // vanity role label ('' = real)
         };
       });
@@ -153,6 +168,7 @@ export default function ReadonlyAdminManager() {
     if (!eq(e.companies, server.companies)) puts.push(client.put(`readonly-admins/${id}/companies`, { companies: e.companies }));
     if (!eq(e.export, server.export))       puts.push(client.put(`readonly-admins/${id}/export`,    { export: e.export }));
     if (!eq(e.controls || [], server.controls)) puts.push(client.put(`readonly-admins/${id}/controls`, { controls: e.controls || [] }));
+    if (!sameSet(e.writes, u.writes)) puts.push(client.put(`readonly-admins/${id}/writes`, { writes: e.writes || [] }));
     if ((e.display_role_label || '') !== server.display_role_label) puts.push(client.put(`readonly-admins/${id}/label`, { display_role_label: e.display_role_label || '' }));
     try {
       await Promise.all(puts);
@@ -286,7 +302,7 @@ export default function ReadonlyAdminManager() {
           const e = edit[u.id] || {};
           const expanded = openId === u.id;
           const server = { allowed: u.nav_allowed || null, flags: { ...DEFAULT_FLAGS, ...(u.flags || {}) }, companies: u.companies || null, export: { ...(u.export || {}) }, controls: Array.isArray(u.controls) ? u.controls : [], display_role_label: u.display_role_label || '' };
-          const dirty = !eq(e.allowed, server.allowed) || !eq(e.flags, server.flags) || !eq(e.companies, server.companies) || !eq(e.export, server.export) || !eq(e.controls || [], server.controls) || (e.display_role_label || '') !== server.display_role_label;
+          const dirty = !eq(e.allowed, server.allowed) || !eq(e.flags, server.flags) || !eq(e.companies, server.companies) || !eq(e.export, server.export) || !eq(e.controls || [], server.controls) || !sameSet(e.writes, u.writes) || (e.display_role_label || '') !== server.display_role_label;
           return (
             <div key={u.id} className="rounded-2xl overflow-hidden" style={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
               <button onClick={() => { const willOpen = !expanded; setOpenId(willOpen ? u.id : null); if (willOpen && !activity[u.id]) loadActivity(u.id); }}
@@ -322,7 +338,9 @@ export default function ReadonlyAdminManager() {
                       <QuickBtn onClick={() => setRow(u.id, { allowed: RO_DEFAULT_TAB_IDS })} icon={<RotateCcw size={11} />}>Defaults</QuickBtn>
                       <QuickBtn onClick={() => setRow(u.id, { allowed: RO_PARITY_TAB_IDS.slice() })} icon={<Eye size={11} />}>All tabs</QuickBtn>
                       <QuickBtn onClick={() => setRow(u.id, { allowed: ['dashboard'] })} icon={<EyeOff size={11} />}>Dashboard only</QuickBtn>
+                      <QuickBtn onClick={() => setRow(u.id, viewerPreset(e.flags))} icon={<Shield size={11} />}>Viewer (no export, no delete, no settings)</QuickBtn>
                     </div>
+                    <p className="text-[11px] mb-2" style={{ color: 'var(--color-text-tertiary)' }}>Viewer sets four things at once: every tab except Business Rules and Feature Flags, exports off, every Delete button hidden, and nothing they may change. Review, then Save changes.</p>
                     <TabMatrix grouped={groupedTabs} allowed={e.allowed ?? server.allowed} onToggle={(tid) => toggleTab(u.id, tid)} />
                   </Section>
 
@@ -387,6 +405,12 @@ export default function ReadonlyAdminManager() {
                       <span className="text-[11px] sm:text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>Unchecked = the button never renders for this admin.</span>
                     </div>
                     <ControlsMatrix disabled={e.controls ?? server.controls} onToggle={(k) => toggleControl(u.id, k)} />
+                  </Section>
+
+                  {/* Writes */}
+                  <Section icon={<Lock size={12} />} title="What they may change (server-enforced)">
+                    <WritesMatrix areas={writeAreas} value={e.writes || []} restricted={Array.isArray(e.companies ?? server.companies)}
+                      onChange={(next) => setRow(u.id, { writes: next })} />
                   </Section>
 
                   {/* Activity */}
@@ -524,6 +548,48 @@ function ActivityTimeline({ rows, onRefresh }) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── what they may change ────────────────────────────────────────────────────
+// Two ticks per area: Change (create + edit) and Delete. Nothing ticked = the
+// account is read-only, which is how every account starts. The server decides
+// (backend/utils/readonlyWrites.js); this only records the operator's choice.
+function WritesMatrix({ areas, value, onChange, restricted }) {
+  const on = (k) => value.includes(k);
+  const toggle = (k) => onChange(on(k) ? value.filter(x => x !== k) : [...value, k]);
+  const groups = [];
+  areas.forEach(a => { let g = groups.find(x => x[0] === a.group); if (!g) { g = [a.group, []]; groups.push(g); } g[1].push(a); });
+  const allKeys = (kind) => areas.map(a => `${a.key}.${kind}`);
+  return (
+    <div className="space-y-2">
+      <div className="rounded-lg p-2 text-[11px] flex items-start gap-1.5" style={{ backgroundColor: 'var(--color-error-50, #fef2f2)', color: 'var(--color-error-700, #b91c1c)', border: '1px solid var(--color-error-200, #fecaca)' }}>
+        <AlertTriangle size={12} className="flex-shrink-0 mt-0.5" />
+        <span>A ticked box lets this person really change or delete things in that area, in every company, with a superadmin's reach. Leave everything unticked to keep them view-only. Signing in as another user, card details, permissions, IP access, data egress, connections, dialers and these settings can never be given here.</span>
+      </div>
+      {restricted && <p className="text-[11px]" style={{ color: 'var(--color-warning-700, #b45309)' }}>This person is limited to named companies, so these ticks do nothing for them: a change cannot be limited to their companies. Set Company scope to All companies first.</p>}
+      <div className="flex items-center gap-2 flex-wrap">
+        <QuickBtn onClick={() => onChange([])} icon={<EyeOff size={11} />}>View only (untick all)</QuickBtn>
+        <QuickBtn onClick={() => onChange([...new Set([...value, ...allKeys('change')])])} icon={<Eye size={11} />}>Tick all Change</QuickBtn>
+        <QuickBtn onClick={() => onChange(value.filter(k => !k.endsWith('.delete')))} icon={<EyeOff size={11} />}>Untick all Delete</QuickBtn>
+      </div>
+      {groups.map(([g, items]) => (
+        <div key={g}>
+          <p className="text-[11px] sm:text-[10px] font-bold uppercase tracking-widest mb-1" style={{ color: 'var(--color-text-tertiary)' }}>{g}</p>
+          <div className="rounded-lg p-2 space-y-1" style={{ backgroundColor: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+            {items.map(a => (
+              <div key={a.key} className="flex items-center justify-between gap-3 text-xs flex-wrap">
+                <span style={{ color: 'var(--color-text)' }}>{a.label}</span>
+                <span className="flex items-center gap-4">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={on(`${a.key}.change`)} onChange={() => toggle(`${a.key}.change`)} />Add / edit</label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer" style={{ color: 'var(--color-error-700, #b91c1c)' }}><input type="checkbox" checked={on(`${a.key}.delete`)} onChange={() => toggle(`${a.key}.delete`)} />Delete</label>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

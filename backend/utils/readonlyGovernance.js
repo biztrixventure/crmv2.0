@@ -26,6 +26,7 @@ const logger = require('./logger');
 const { getConfig } = require('./businessConfig');
 const { supabaseAdmin } = require('../config/database');
 const { maskRows, maskProfile } = require('./readonlyMask');
+const { sanitizeWrites } = require('./readonlyWrites');
 
 const GOV_TTL_MS = 30_000;
 const GOV_NS = 'ro_gov';
@@ -95,15 +96,16 @@ const cleanIds = (v) => Array.isArray(v)
 const cleanLabel = (v) => (typeof v === 'string' && v.trim()) ? v.trim().slice(0, 40) : null;
 
 async function resolveGovernance(userId) {
-  if (!userId) return { nav: null, flags: { ...DEFAULT_FLAGS }, companies: null, export: allExportOn(), controls: [], display_role_label: null };
+  if (!userId) return { nav: null, flags: { ...DEFAULT_FLAGS }, companies: null, export: allExportOn(), controls: [], display_role_label: null, writes: [] };
   return cache.remember(GOV_NS, userId, GOV_TTL_MS, async () => {
-    const [navU, flagsU, compU, expU, controlsU, labelU, defaults] = await Promise.all([
+    const [navU, flagsU, compU, expU, controlsU, labelU, writesU, defaults] = await Promise.all([
       getConfig(null, `readonly_admin.nav.${userId}`, null),
       getConfig(null, `readonly_admin.flags.${userId}`, null),
       getConfig(null, `readonly_admin.companies.${userId}`, null),
       getConfig(null, `readonly_admin.export.${userId}`, null),
       getConfig(null, `readonly_admin.controls.${userId}`, null),
       getConfig(null, `readonly_admin.label.${userId}`, null),
+      getConfig(null, `readonly_admin.writes.${userId}`, null),
       getConfig(null, 'readonly_admin.defaults', null),
     ]);
     const d = defaults && typeof defaults === 'object' ? defaults : {};
@@ -119,7 +121,10 @@ async function resolveGovernance(userId) {
     const controls = cleanIds(controlsU) ?? cleanIds(d.controls) ?? [];
     // display_role_label: per-user ?? role-default ?? null (use real label).
     const display_role_label = cleanLabel(labelU) ?? cleanLabel(d.label) ?? null;
-    return { nav, flags, companies, export: exportCfg, controls, display_role_label };
+    // writes: what they may CHANGE (utils/readonlyWrites.js). Per-user, else the
+    // role default, else nothing -- the absence of a setting never grants a write.
+    const writes = sanitizeWrites(Array.isArray(writesU) ? writesU : d.writes);
+    return { nav, flags, companies, export: exportCfg, controls, display_role_label, writes };
   });
 }
 

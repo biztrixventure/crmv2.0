@@ -2250,3 +2250,39 @@ for them and they have no company). Two helpers in `utils/readonlyGovernance.js`
 - Left closed: the per-user permission / feature override modals and the
   access-template routes in `users.js` (they only feed write forms).
 - Read from code + module load + tests. NOT clicked through as a readonly admin.
+
+### Readonly admin: Viewer preset + what they may change (2026-12-12)
+No migration. Readonly Admins -> a person.
+- **Viewer preset** (`viewerPreset()` in `ReadonlyAdminManager.jsx`): every
+  eligible tab except `business-rules` and `features` (dialer tabs are
+  superadmin-only and were never eligible), export OFF, every hidden-button
+  control whose key says delete, and NO write grants. It only fills the form;
+  nothing is saved until Save.
+- **"What they may change"** = `readonly_admin.writes.<uid>` (else
+  `defaults.writes`), a list of `<area>.<change|delete>` keys. ONE catalog:
+  `backend/utils/readonlyWrites.js` (`AREAS` = API prefixes per area,
+  `matchWrite(method, path)`). A DELETE, or a path saying delete / remove /
+  purge / destroy, is `delete`; every other write is `change`. A new write
+  route under a listed prefix is covered by itself; a new area = one entry.
+- **Enforced in `readonlyGuard`, not in the routes.** A ticked write runs that
+  ONE request as a superadmin: `req.user.role = 'superadmin'` plus
+  `superFor` in the request context, which `isSuperAdmin(userId)` honours for
+  that user id only. `req.user.acting_readonly` marks it, and every granted
+  write is logged to `readonly_activity_log` (`granted_write`).
+- **Never grantable** (not in `AREAS`, or in `NEVER`): readonly-admin settings,
+  IP access, data egress, connections, dialers, branding, data cleanup,
+  payouts, module designations, impersonation, card data, per-user permission
+  / feature overrides.
+- **No escalation** (`escalates()`): refuses `business_config` keys
+  `readonly_admin.*` / `security.*`, and any role or role assignment that
+  resolves to superadmin / readonly_admin.
+- **Grants do nothing for a readonly admin restricted to named companies**: a
+  write as superadmin is estate-wide and cannot be cut to their companies.
+- Frontend: `roCanWrite(area, kind)` from `AuthContext`. Wired on compliance
+  SalesTab (edit vs delete separately) only; elsewhere a button already shown
+  to a readonly admin starts working when ticked, and a button gated on
+  `role === 'superadmin'` stays hidden. `companies.member_delete` is a new
+  hidden-button control. The role-defaults panel does not send `writes` yet.
+- Tested: 9 unit tests + a 15-case in-process run of the guard (stubbed
+  governance, no DB). NOT clicked through in a browser; no readonly admin's
+  settings were changed.

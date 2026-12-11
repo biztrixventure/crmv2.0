@@ -260,10 +260,20 @@ export const AuthProvider = ({ children }) => {
     return !(Array.isArray(disabled) && disabled.includes(key));
   }, [isReadOnly, governance]);
 
+  // roCanWrite(area, kind) -- may this readonly admin CHANGE things in an area
+  // ('sales', 'companies', ...; kind 'change' | 'delete')? A superadmin ticks
+  // these in Readonly Admins -> "What they may change"; the server enforces
+  // them (readonlyGuard). Non-readonly users: true, the question is not theirs.
+  const roCanWrite = useCallback((area, kind = 'change') => {
+    if (!isReadOnly) return true;
+    const w = governance?.writes;
+    return Array.isArray(w) && w.includes(`${area}.${kind}`);
+  }, [isReadOnly, governance]);
+
   return (
     <AuthContext.Provider value={{
       user, token, login, logout, updateUser, hasPermission, isReadOnly,
-      governance, roFlags, roFlag, roCan, roTabAllowed, roExportAllowed, roNoCopy, roControlAllowed, canExport,
+      governance, roFlags, roFlag, roCan, roTabAllowed, roExportAllowed, roNoCopy, roControlAllowed, roCanWrite, canExport,
       isRefreshing, isAuthenticated: !!user && !!token,
     }}>
       {children}

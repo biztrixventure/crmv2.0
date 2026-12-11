@@ -327,6 +327,10 @@ const assignUserToCompany = async (userId, companyId, roleId, assignedBy) => {
 const SUPERADMIN_TTL_MS = 30_000;
 const isSuperAdmin = async (userId) => {
   if (!userId) return false;
+  // A readonly admin doing a write a superadmin ticked for them: readonlyGuard
+  // marked THIS request, and the routes must answer it as a superadmin's.
+  const ctx = require('../utils/requestContext').getContext();
+  if (ctx && ctx.superFor && ctx.superFor === String(userId)) return true;
   return cache.remember('superadmin', String(userId), SUPERADMIN_TTL_MS, async () => {
     try {
       const { data } = await supabaseAdmin

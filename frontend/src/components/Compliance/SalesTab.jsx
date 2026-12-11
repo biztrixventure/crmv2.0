@@ -193,7 +193,11 @@ const DpStatusCard = ({ rows, width = 168, title = 'DP Status' }) => (
 );
 
 const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition = '', isPostDate = false }) => {
-  const { user, isReadOnly, roControlAllowed } = useAuth();
+  const { user, isReadOnly: roAccount, roControlAllowed, roCanWrite } = useAuth();
+  // A readonly admin gets the action buttons only where a superadmin ticked
+  // them (Readonly Admins -> What they may change). The server enforces it too.
+  const isReadOnly = roAccount && !roCanWrite('sales', 'change');
+  const noDelete   = roAccount && !roCanWrite('sales', 'delete');
   // Config-driven status catalog — SuperAdmin → Business Rules → Compliance
   // Workflow drives the dropdowns, labels, and badge colors. labelOf/badgeOf
   // gracefully fall back to a humanized key / 'secondary' so existing records
@@ -1089,7 +1093,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                               label: expanded === s.id ? 'Hide audit trail' : 'Audit trail',
                               onClick: () => setExpanded(expanded === s.id ? null : s.id),
                             },
-                            !isReadOnly && roControlAllowed('cc-sales.delete') && {
+                            !noDelete && roControlAllowed('cc-sales.delete') && {
                               icon: Trash2, label: 'Delete', onClick: () => setDeleteTarget(s), danger: true,
                             },
                           ]} />

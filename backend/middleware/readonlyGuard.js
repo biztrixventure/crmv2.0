@@ -8,6 +8,28 @@
 // Mount AFTER authMiddleware (req.user must already be populated).
 // ============================================================================
 const { logReadonlyActivity, resolveGovernance, roUnmasked } = require('../utils/readonlyGovernance');
+const { matchWrite } = require('../utils/readonlyWrites');
+const { getContext } = require('../utils/requestContext');
+const { supabaseAdmin } = require('../config/database');
+
+// A granted write runs as a superadmin, so it must not be a way UP: no handing
+// out the two admin roles, no editing the readonly-admin or security settings.
+const ADMIN_LEVELS = new Set(['superadmin', 'readonly_admin']);
+async function escalates(req, path) {
+  const b = (req.body && typeof req.body === 'object') ? req.body : {};
+  if (path.startsWith('/api/business-config')) {
+    const key = String(b.key || path.split('/').pop() || '');
+    return /^(readonly_admin|security)\./.test(key) || /\/(readonly_admin|security)\./.test(path);
+  }
+  if (ADMIN_LEVELS.has(String(b.level || '')) || ADMIN_LEVELS.has(String(b.role_level || ''))) return true;
+  const roleIds = [b.role_id, ...(Array.isArray(b.users) ? b.users.map(u => u && u.role_id) : [])].filter(Boolean);
+  if (roleIds.length) {
+    const { data, error } = await supabaseAdmin.from('custom_roles').select('level').in('id', [...new Set(roleIds)]);
+    if (error) return true;                       // cannot tell -> refuse
+    if ((data || []).some(r => ADMIN_LEVELS.has(r.level))) return true;
+  }
+  return false;
+}
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -42,6 +64,33 @@ async function readonlyGuard(req, res, next) {
   if (req.method === 'POST' && READ_POSTS.has(path)) {
     try { if (await roUnmasked(req)) return next(); } catch { /* fall through: refuse */ }
   }
+
+  // A write the superadmin ticked for this person (Readonly Admins -> "What
+  // they may change"). It runs as a superadmin for this ONE request: the role
+  // on the request and the isSuperAdmin() answer both say so, and nothing is
+  // remembered afterwards. Anything that fails here falls through to the 403.
+  try {
+    const need = matchWrite(req.method, path);
+    if (need) {
+      const gov = await resolveGovernance(req.user.id);
+      // Not for someone limited to named companies: a write cannot be cut down
+      // to their companies here, so it stays refused.
+      if (Array.isArray(gov.writes) && gov.writes.includes(need.key) && !Array.isArray(gov.companies) && !(await escalates(req, path))) {
+        const ctx = getContext();
+        if (ctx) {
+          ctx.superFor = String(req.user.id);
+          req.user.acting_readonly = true;
+          req.user.role = 'superadmin';
+          logReadonlyActivity({
+            userId: req.user.id, role: 'readonly_admin', companyId: null,
+            actionType: 'granted_write', httpMethod: req.method, path,
+            detail: { grant: need.key }, source: 'server',
+          });
+          return next();
+        }
+      }
+    }
+  } catch { /* refuse below */ }
 
   // Log the blocked write attempt — the highest-value audit signal (exactly
   // what the RO TRIED to change). Fire-and-forget: never await into the 403,

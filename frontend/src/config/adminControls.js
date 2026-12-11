@@ -24,6 +24,7 @@ export const ADMIN_CONTROLS = {
     { key: 'companies.activate',   label: 'Activate / deactivate' },
     { key: 'companies.delete',     label: 'Delete company' },
     { key: 'companies.reorder',    label: 'Reorder (drag)' },
+    { key: 'companies.member_delete', label: 'Delete a member' },
   ],
   'sale-search': [
     { key: 'sale-search.edit',     label: 'Edit lead/sale row' },

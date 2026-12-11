@@ -749,7 +749,7 @@ const ImpersonateModal = ({ data, onClose }) => {
 const MembersPanel = ({ companyId, companyName }) => {
   // null = unconfigured → the members CSV keeps its own default column set.
   const { allowedFor } = useExportColumns(['company_members']);
-  const { hasPermission, user: authUser, canExport } = useAuth();
+  const { hasPermission, user: authUser, canExport, roControlAllowed } = useAuth();
   const isSuperAdmin = authUser?.role === 'superadmin';
   const [users, setUsers]           = useState([]);
   const [loading, setLoading]       = useState(false);
@@ -995,7 +995,7 @@ const MembersPanel = ({ companyId, companyName }) => {
                             : <LogIn size={15} style={{ color: 'var(--color-primary-500)' }} />}
                         </button>
                         )}
-                        {hasPermission('delete_user') && (
+                        {hasPermission('delete_user') && roControlAllowed('companies.member_delete') && (
                         <button
                           onClick={() => setConfirm({ id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email })}
                           title="Delete"

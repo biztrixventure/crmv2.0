@@ -29,6 +29,8 @@ const {
   invalidateGovernance,
 } = require('../utils/readonlyGovernance');
 
+const { sanitizeWrites, catalog: writeCatalog } = require('../utils/readonlyWrites');
+
 const router = express.Router();
 
 // Only superadmin may use these routes. readonly_admin sees the page but the
@@ -47,6 +49,7 @@ const COMPANIES_KEY = (uid) => `readonly_admin.companies.${uid}`;
 const EXPORT_KEY    = (uid) => `readonly_admin.export.${uid}`;
 const CONTROLS_KEY  = (uid) => `readonly_admin.controls.${uid}`;
 const LABEL_KEY     = (uid) => `readonly_admin.label.${uid}`;
+const WRITES_KEY    = (uid) => `readonly_admin.writes.${uid}`;
 const DEFAULTS_KEY  = 'readonly_admin.defaults';
 
 // Persist one governance facet + bust BOTH caches (businessConfig getConfig +
@@ -100,6 +103,7 @@ router.get('/', asyncHandler(async (req, res) => {
   const expByUserId = new Map();
   const controlsByUserId = new Map();
   const labelByUserId = new Map();
+  const writesByUserId = new Map();
   let roleDefaults = null;
   (cfgRows || []).forEach(r => {
     if (r.key === 'readonly_admin.defaults') { roleDefaults = r.value; return; }
@@ -109,6 +113,7 @@ router.get('/', asyncHandler(async (req, res) => {
     else if (r.key.startsWith('readonly_admin.export.'))    expByUserId.set(r.key.slice('readonly_admin.export.'.length), r.value);
     else if (r.key.startsWith('readonly_admin.controls.'))  controlsByUserId.set(r.key.slice('readonly_admin.controls.'.length), r.value);
     else if (r.key.startsWith('readonly_admin.label.'))     labelByUserId.set(r.key.slice('readonly_admin.label.'.length), r.value);
+    else if (r.key.startsWith('readonly_admin.writes.'))    writesByUserId.set(r.key.slice('readonly_admin.writes.'.length), r.value);
   });
 
   const users = (authData?.users || []).filter(u => {
@@ -152,6 +157,8 @@ router.get('/', asyncHandler(async (req, res) => {
       controls:     cleanIdList(controlsByUserId.get(u.id)) ?? (Array.isArray(roleDefaults?.controls) ? roleDefaults.controls : []),
       // Vanity role label shown in the RO's own profile/header. null = real label.
       display_role_label: cleanLabel(labelByUserId.get(u.id)) ?? cleanLabel(roleDefaults?.label) ?? null,
+      // What they may CHANGE. Empty = read-only, which is every account until ticked.
+      writes:       sanitizeWrites(writesByUserId.has(u.id) ? writesByUserId.get(u.id) : roleDefaults?.writes),
     };
   });
 
@@ -160,6 +167,7 @@ router.get('/', asyncHandler(async (req, res) => {
     count: enriched.length,
     role_defaults: roleDefaults || null,   // the role-wide template (may be null)
     export_areas: EXPORT_AREAS,            // catalog for the manager UI
+    write_areas: writeCatalog(),           // areas a write can be ticked for
     flag_keys: Object.keys(DEFAULT_FLAGS),
   });
 }));
@@ -220,6 +228,17 @@ router.put('/:userId/controls', asyncHandler(async (req, res) => {
   await writeGov(CONTROLS_KEY(userId), disabled, req.user.id, userId);
   logger.success('READONLY_ADMIN_CONTROLS', `Updated disabled controls for ${userId}: ${disabled.length}`);
   res.json({ user_id: userId, controls: disabled });
+}));
+
+// What this person may CHANGE: a list of '<area>.change' / '<area>.delete'
+// keys (utils/readonlyWrites.js). An empty list = read-only again. Enforced in
+// readonlyGuard; unknown keys are dropped, never stored.
+router.put('/:userId/writes', asyncHandler(async (req, res) => {
+  const userId = req.params.userId;
+  const clean = sanitizeWrites(req.body?.writes);
+  await writeGov(WRITES_KEY(userId), clean, req.user.id, userId);
+  logger.success('READONLY_ADMIN_WRITES', `Set write grants for ${userId}: ${clean.join(', ') || '(none)'}`, { by: req.user.id });
+  res.json({ user_id: userId, writes: clean });
 }));
 
 // Display role label — the vanity role name the RO sees in their own profile /
@@ -335,6 +354,7 @@ router.put('/defaults', asyncHandler(async (req, res) => {
     export:    body.export ? sanitizeExport(body.export) : undefined,
     controls:  cleanIdList(body.controls),                    // disabled action keys (null = none)
     label:     cleanLabel(body.label),                        // default vanity role label (null = real)
+    writes:    Array.isArray(body.writes) ? sanitizeWrites(body.writes) : undefined,
   };
   // Drop undefined so the template only carries what the operator set.
   Object.keys(value).forEach(k => value[k] === undefined && delete value[k]);
@@ -444,6 +464,8 @@ router.post('/', asyncHandler(async (req, res) => {
   if (exportCfg)                await writeGov(EXPORT_KEY(userId), exportCfg, req.user.id, userId);
   const initLabel = cleanLabel(req.body?.display_role_label ?? req.body?.label);
   if (initLabel)                await writeGov(LABEL_KEY(userId), initLabel, req.user.id, userId);
+  if (Array.isArray(req.body?.controls)) await writeGov(CONTROLS_KEY(userId), cleanIdList(req.body.controls) || [], req.user.id, userId);
+  if (Array.isArray(req.body?.writes))   await writeGov(WRITES_KEY(userId), sanitizeWrites(req.body.writes), req.user.id, userId);
 
   logger.success('READONLY_ADMIN_CREATE', `Created readonly_admin ${email} (${userId}) via ${sendInvite ? 'invite' : 'password'}`);
   res.status(201).json({ user_id: userId, email, invited: sendInvite });
@@ -477,7 +499,7 @@ router.delete('/:userId', asyncHandler(async (req, res) => {
         .eq('user_id', userId).in('role_id', roles.map(r => r.id));
     }
     await supabaseAdmin.from('business_config').delete()
-      .eq('scope', 'global').in('key', [NAV_KEY(userId), FLAGS_KEY(userId), COMPANIES_KEY(userId), EXPORT_KEY(userId), CONTROLS_KEY(userId), LABEL_KEY(userId)]);
+      .eq('scope', 'global').in('key', [NAV_KEY(userId), FLAGS_KEY(userId), COMPANIES_KEY(userId), EXPORT_KEY(userId), CONTROLS_KEY(userId), LABEL_KEY(userId), WRITES_KEY(userId)]);
     invalidateGovernance(userId);
     logger.success('READONLY_ADMIN_REVOKE', `Soft-revoked readonly_admin from ${userId}`);
     return res.json({ user_id: userId, revoked: true, permanent: false });
@@ -485,7 +507,7 @@ router.delete('/:userId', asyncHandler(async (req, res) => {
 
   // Permanent: wipe config + delete auth user.
   await supabaseAdmin.from('business_config').delete()
-    .eq('scope', 'global').in('key', [NAV_KEY(userId), FLAGS_KEY(userId), COMPANIES_KEY(userId), EXPORT_KEY(userId), CONTROLS_KEY(userId), LABEL_KEY(userId)]);
+    .eq('scope', 'global').in('key', [NAV_KEY(userId), FLAGS_KEY(userId), COMPANIES_KEY(userId), EXPORT_KEY(userId), CONTROLS_KEY(userId), LABEL_KEY(userId), WRITES_KEY(userId)]);
     invalidateGovernance(userId);
 
   // Best-effort deactivate role assignments first so any FK on
