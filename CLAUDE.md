@@ -2218,3 +2218,35 @@ No migration. Reported as "Teams and Team Performance for the readonly admin".
   Egress, IP Access, Connections, VICIdial, Dialers (they hold keys or decide
   who has access), and the tools whose servers refuse a readonly admin.
 - NOT clicked through in a browser; no readonly admin's settings were changed.
+
+### The other admin tabs open for a readonly admin too (2026-12-12)
+No migration. An audit of every tab a readonly admin can be given found ~15
+screens the server refused them (same cause as Teams: `isSuperAdmin()` is false
+for them and they have no company). Two helpers in `utils/readonlyGovernance.js`:
+- **`roReadsAll(req)`** -- a readonly admin, on a GET, whose companies are NOT
+  restricted. Used where a list is not filed under one company and cannot be
+  cut to theirs: uploads + sale-uploads (router gate), announcements, marquee,
+  spiff (`superadminOnly` / `manageAccess`), feature-flag matrix, portal admin
+  lists, `sale-configs/usage`, `forms/templates`, `disposition-configs/all`,
+  chat attachment settings, `GET /users` without a company, training
+  (`listCompany`, `viewerMode`, `/my-scope`, `/companies`) and `can()` in
+  `utils/moduleAccess.js`. It is false for any write, so a guard shared by a
+  GET and a POST stays closed for the POST. **A readonly admin restricted to
+  named companies does not pass** -- those tabs stay closed for them rather
+  than show other companies.
+- **`roUnmasked(req)`** -- every company AND customer details AND amounts on.
+  Lead Search and the Data Analyzer print customer data and cannot mask, so
+  they open only for such a readonly admin.
+- **The Data Analyzer reads with POST.** `readonlyGuard` refused all four
+  (`/query`, `/breakdown`, `/field-values`, `/export`), so the tab opened and
+  every result failed. They are in `READ_POSTS` (exact paths, `roUnmasked`
+  only). `send-batch` and the presets are real writes and stay refused.
+- `requireFeature()` lets a readonly admin through: with no company a
+  per-company switch could only fall to the catalog default.
+- Company detail: `GET /users?company_id=` uses `roReadsCompany`; the overview's
+  amounts follow the readonly admin's own "See financial data" switch.
+- Training `/my-scope` answers `superadmin: true` (picker + All companies) but
+  `can_manage: false` for a readonly admin.
+- Left closed: the per-user permission / feature override modals and the
+  access-template routes in `users.js` (they only feed write forms).
+- Read from code + module load + tests. NOT clicked through as a readonly admin.

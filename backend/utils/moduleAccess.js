@@ -116,6 +116,8 @@ const designationCovers = async (userId, module, companyId) => {
 const can = async (req, companyId, permission) => {
   if (!req?.user?.id) return false;
   if (await isSuperAdmin(req.user.id)) return true;
+  // A readonly admin's GET (never a write): they read every module screen.
+  if (await require('./readonlyGovernance').roReadsAll(req)) return true;
   if (companyId && await hasPermission(req.user.id, companyId, permission)) return true;
   return designationCovers(req.user.id, moduleOf(permission), companyId);
 };

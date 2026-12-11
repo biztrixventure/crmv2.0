@@ -7,7 +7,7 @@
 //
 // Mount AFTER authMiddleware (req.user must already be populated).
 // ============================================================================
-const { logReadonlyActivity, resolveGovernance } = require('../utils/readonlyGovernance');
+const { logReadonlyActivity, resolveGovernance, roUnmasked } = require('../utils/readonlyGovernance');
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -16,6 +16,10 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // (navigation telemetry the RO reports about themselves). Match by suffix
 // against the path the route saw (NOT including the /api/X mount prefix), and
 // also by absolute path for things mounted outside a per-resource prefix.
+const READ_POSTS = new Set([
+  '/api/data-analyzer/query', '/api/data-analyzer/breakdown',
+  '/api/data-analyzer/field-values', '/api/data-analyzer/export',
+]);
 const ALLOWLIST_SUFFIX = [
   '/logout',
   '/refresh',
@@ -29,6 +33,15 @@ async function readonlyGuard(req, res, next) {
 
   const path = req.originalUrl.split('?')[0];
   if (ALLOWLIST_SUFFIX.some(suf => path.endsWith(suf))) return next();
+
+  // The Data Analyzer asks its questions with POST (the filter is a body), but
+  // these four only READ. Without this the tab opened and every result was
+  // refused. Only for a readonly admin nothing is hidden from: the analyzer
+  // prints customer details and amounts and cannot mask them. send-batch and
+  // the presets are real writes and stay refused.
+  if (req.method === 'POST' && READ_POSTS.has(path)) {
+    try { if (await roUnmasked(req)) return next(); } catch { /* fall through: refuse */ }
+  }
 
   // Log the blocked write attempt — the highest-value audit signal (exactly
   // what the RO TRIED to change). Fire-and-forget: never await into the 403,

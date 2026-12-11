@@ -19,7 +19,9 @@ const ALLOWED_TYPES = [
 // grants manage_forms, so no migration/backfill is needed. Kept the name
 // `superadminOnly` so the route wiring is unchanged.
 const superadminOnly = asyncHandler(async (req, res, next) => {
-  if (req.user.role === 'superadmin' || await hasPermission(req.user.id, req.user.company_id, 'manage_forms')) {
+  // roReadsAll is true only for a readonly admin's GET, so the writes behind
+  // this same guard stay closed to them.
+  if (req.user.role === 'superadmin' || await require('../utils/readonlyGovernance').roReadsAll(req) || await hasPermission(req.user.id, req.user.company_id, 'manage_forms')) {
     return next();
   }
   return res.status(403).json({ error: 'You do not have permission to manage form fields' });

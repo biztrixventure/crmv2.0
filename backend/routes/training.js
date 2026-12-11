@@ -118,14 +118,14 @@ async function targetCompany(req) {
 // readCompanyId, whatever the query string says.
 async function listCompany(req) {
   const asked = String(req.query.company_id || '').trim().toLowerCase();
-  if (asked === 'all' && await isSuperAdmin(req.user.id)) return null;
+  if (asked === 'all' && (await isSuperAdmin(req.user.id) || await require('../utils/readonlyGovernance').roReadsAll(req))) return null;
   return readCompanyId(req);
 }
 
 // Whether this viewer sees the manage surface for the resolved company. Every
 // list handler asks the same question the same way.
 async function viewerMode(req, companyId) {
-  const admin = await isSuperAdmin(req.user.id);
+  const admin = await isSuperAdmin(req.user.id) || await require('../utils/readonlyGovernance').roReadsAll(req);
   const manage = admin || await manageable(req, companyId);
   const wantsArchived = req.query.include_inactive === '1' || req.query.include_inactive === 'true';
   return { admin, manage, activeOnly: !(manage && wantsArchived) };
@@ -137,7 +137,10 @@ async function viewerMode(req, companyId) {
 // it can never offer a control the API would refuse.
 router.get('/my-scope', asyncHandler(async (req, res) => {
   const companyId = await readCompanyId(req);
-  const [superadmin, view, manage, progress, designated] = await Promise.all([
+  // A readonly admin sees the portal as a superadmin does (every company, the
+  // All-companies view). can_manage stays false: nothing here is theirs to change.
+  const roAll = await require('../utils/readonlyGovernance').roReadsAll(req);
+  const [realSuper, view, manage, progress, designated] = await Promise.all([
     isSuperAdmin(req.user.id),
     can(req, companyId, 'training.view'),
     can(req, companyId, 'training.manage'),
@@ -149,15 +152,18 @@ router.get('/my-scope', asyncHandler(async (req, res) => {
   // the role without ticking training.view would otherwise hand a new hire an
   // empty portal on day one, which is the one day it has to work.
   const isTrainee = req.user.role === 'trainee';
+  const superadmin = realSuper || roAll;
 
   res.json({
     company_id: companyId,
-    companies: await moduleCompanies(req),
+    companies: roAll
+      ? ((await supabaseAdmin.from('companies').select('id, name').eq('is_active', true).order('name')).data || [])
+      : await moduleCompanies(req),
     // Only a cross-company admin may point the portal at every company at once
     // (?company_id=all). The picker offers that option from this flag alone.
     superadmin,
     can_view:     superadmin || view || isTrainee,
-    can_manage:   superadmin || manage,
+    can_manage:   realSuper || (!roAll && manage),
     can_progress: superadmin || manage || progress,
     designated,
     is_trainee: isTrainee,
@@ -763,7 +769,7 @@ router.get('/trainees', asyncHandler(async (req, res) => {
 // with the designation scope, so the picker can never offer a company the write
 // path would refuse.
 router.get('/companies', asyncHandler(async (req, res) => {
-  if (await isSuperAdmin(req.user.id)) {
+  if (await isSuperAdmin(req.user.id) || await require('../utils/readonlyGovernance').roReadsAll(req)) {
     const { data } = await supabaseAdmin.from('companies').select('id, name').eq('is_active', true).order('name');
     return res.json({ companies: data || [], superadmin: true });
   }

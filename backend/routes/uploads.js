@@ -13,7 +13,8 @@ const router = express.Router();
 
 // Superadmin-only across the whole router.
 router.use(asyncHandler(async (req, res, next) => {
-  if (!(await isSuperAdmin(req.user.id))) {
+  // A readonly admin may LOOK at past uploads (GET only); never upload.
+  if (!(await isSuperAdmin(req.user.id)) && !(await require('../utils/readonlyGovernance').roReadsAll(req))) {
     return res.status(403).json({ error: 'Superadmin access required' });
   }
   next();

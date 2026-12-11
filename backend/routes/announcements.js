@@ -10,8 +10,9 @@ const router = express.Router();
 const VALID_TARGET = ['global', 'role', 'users', 'company'];
 const VALID_PRIORITY = ['normal', 'high', 'urgent'];
 
+// roReadsAll: a readonly admin's GET only -- they see the list, never change it.
 const superadminOnly = asyncHandler(async (req, res, next) => {
-  if (!(await isSuperAdmin(req.user.id))) return res.status(403).json({ error: 'Superadmin access required' });
+  if (!(await isSuperAdmin(req.user.id)) && !(await require('../utils/readonlyGovernance').roReadsAll(req))) return res.status(403).json({ error: 'Superadmin access required' });
   next();
 });
 

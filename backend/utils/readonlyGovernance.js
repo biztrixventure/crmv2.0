@@ -195,6 +195,24 @@ async function canViewRecordings(req) {
   return gov.flags.view_recordings !== false;
 }
 
+// A readonly admin on a READ request whose companies are not restricted: the
+// admin screens that are not filed under one company (announcements, uploads,
+// feature flags, the portal list...) open for them. One restricted to named
+// companies does NOT pass -- those lists cannot be cut down to their companies,
+// so they stay closed rather than leak. Never true for a write.
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+async function roReadsAll(req) {
+  if (!isReadonly(req) || !READ_METHODS.has(req.method)) return false;
+  return (await readonlyAllowedCompanyIds(req)) === null;
+}
+// Nothing is hidden from this readonly admin: every company, customer details
+// and amounts. Needed where a screen cannot mask (lead search, data analyzer).
+async function roUnmasked(req) {
+  if (!isReadonly(req)) return false;
+  const gov = await resolveGovernance(req.user.id);
+  return !Array.isArray(gov.companies) && gov.flags.view_pii !== false && gov.flags.view_financial_data !== false;
+}
+
 // ── activity telemetry (fire-and-forget; never throws, never awaited into a
 //    response — mirrors egressGuard.logEgress) ──────────────────────────────
 async function logReadonlyActivity(entry) {
@@ -231,6 +249,6 @@ module.exports = {
   resolveGovernance, invalidateGovernance, isReadonly,
   readonlyAllowedCompanyIds, scopeToCompanies, companyInScope,
   hideFlagsFor, maskForReadonly, canExportArea, canViewRecordings,
-  exportAreaOff, roReadsCompany,
+  exportAreaOff, roReadsCompany, roReadsAll, roUnmasked,
   logReadonlyActivity, bulkLogReadonlyActivity,
 };

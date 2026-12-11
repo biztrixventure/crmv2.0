@@ -8,9 +8,18 @@ const router = express.Router();
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-async function checkAccess(userId, companyId) {
+async function checkAccess(userId, companyId, req) {
   const sa = await isSuperAdmin(userId);
   if (sa) return { allowed: true, superadmin: true };
+  // A readonly admin searches like a superadmin ONLY when nothing is hidden
+  // from them: this screen prints customer details and cannot mask them.
+  if (req) {
+    const ro = require('../utils/readonlyGovernance');
+    if (ro.isReadonly(req)) {
+      const ok = (await ro.roReadsAll(req)) && (await ro.roUnmasked(req));
+      return { allowed: ok, superadmin: ok };
+    }
+  }
   const can = await hasPermission(userId, companyId, 'search_sales');
   return { allowed: can, superadmin: false };
 }
@@ -68,7 +77,7 @@ router.get('/search', asyncHandler(async (req, res) => {
 
   if (!rawQ || rawQ.length < 2) return res.json({ groups: [] });
 
-  const { allowed, superadmin } = await checkAccess(userId, companyId);
+  const { allowed, superadmin } = await checkAccess(userId, companyId, req);
   if (!allowed) return res.status(403).json({ error: 'Permission denied' });
 
   const sc = (query, col) => scopeQ(query, col, companyId, superadmin);
@@ -144,7 +153,7 @@ router.get('/profile', asyncHandler(async (req, res) => {
 
   if (!phone && !email && !name) return res.status(400).json({ error: 'phone, email, or name required' });
 
-  const { allowed, superadmin } = await checkAccess(userId, companyId);
+  const { allowed, superadmin } = await checkAccess(userId, companyId, req);
   if (!allowed) return res.status(403).json({ error: 'Permission denied' });
 
   const sc = (query, col) => scopeQ(query, col, companyId, superadmin);

@@ -15,15 +15,16 @@ const VALID_METRIC_SOURCE = ['manual', 'transfers', 'sales', 'revenue'];
 // Superadmin (handled separately) gets unrestricted access.
 const MANAGER_ROLES = ['company_admin', 'operations_manager', 'closer_manager', 'fronter_manager', 'manager'];
 
+// roReadsAll: a readonly admin's GET only -- they see the list, never change it.
 const superadminOnly = asyncHandler(async (req, res, next) => {
-  if (!(await isSuperAdmin(req.user.id))) return res.status(403).json({ error: 'Superadmin access required' });
+  if (!(await isSuperAdmin(req.user.id)) && !(await require('../utils/readonlyGovernance').roReadsAll(req))) return res.status(403).json({ error: 'Superadmin access required' });
   next();
 });
 
 // Anyone allowed to manage SPIFFs (superadmin OR a managerial role). The
 // per-resource company-scope check still runs inside each handler.
 const manageAccess = asyncHandler(async (req, res, next) => {
-  if (await isSuperAdmin(req.user.id)) { req._isSuperadmin = true; return next(); }
+  if (await isSuperAdmin(req.user.id) || await require('../utils/readonlyGovernance').roReadsAll(req)) { req._isSuperadmin = true; return next(); }
   if (MANAGER_ROLES.includes(req.user.role)) return next();
   return res.status(403).json({ error: 'Manager access required' });
 });

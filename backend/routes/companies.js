@@ -569,7 +569,11 @@ router.get(
         return res.status(403).json({ error: "You don't have access to this company" });
       }
     }
-    const canFin = superadmin || await hasPermission(userId, id, 'view_financial_data');
+    // A readonly admin's amounts follow their own switch (Readonly Admins ->
+    // See financial data), not a company permission they can never hold.
+    const canFin = superadmin || (isReadonly(req)
+      ? (await require('../utils/readonlyGovernance').resolveGovernance(userId)).flags.view_financial_data !== false
+      : await hasPermission(userId, id, 'view_financial_data'));
 
     const tz = company.internal_timezone || 'UTC';
     const monthStart = zonedMonthStart(tz, 0);

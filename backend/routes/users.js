@@ -103,7 +103,9 @@ router.get(
           // otherwise any user could enumerate another tenant's roster. A
           // foreign company they aren't in falls back to their own (no leak, no
           // silent-empty over a stale company_id).
-          const superadmin = await isSuperAdmin(userId);
+          // A readonly admin lists a company's users like a superadmin, inside
+          // the companies their governance allows.
+          const superadmin = await isSuperAdmin(userId) || await require('../utils/readonlyGovernance').roReadsCompany(req, targetCompanyId);
           if (!superadmin) {
             const { data: member } = await supabaseAdmin
               .from("user_company_roles")
@@ -119,7 +121,7 @@ router.get(
         query = query.eq("company_id", targetCompanyId);
       } else {
         // No company filter — only allow superadmin
-        const superadmin = await isSuperAdmin(userId);
+        const superadmin = await isSuperAdmin(userId) || await require('../utils/readonlyGovernance').roReadsAll(req);
         if (!superadmin) return res.status(400).json({ error: 'company_id required' });
       }
 

@@ -143,7 +143,7 @@ async function fetchIn(table, select, col, values) {
 
 // ── middleware ──────────────────────────────────────────────────────────────
 const superOnly = asyncHandler(async (req, res, next) => {
-  if (!(await isSuperAdmin(req.user.id))) return res.status(403).json({ error: 'Superadmin only' });
+  if (!(await isSuperAdmin(req.user.id)) && !(await require('../utils/readonlyGovernance').roReadsAll(req))) return res.status(403).json({ error: 'Superadmin only' });
   next();
 });
 

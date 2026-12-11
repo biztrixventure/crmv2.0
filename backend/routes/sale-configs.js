@@ -175,7 +175,7 @@ router.delete('/:id', asyncHandler(async (req, res) => {
 router.get('/usage', asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const companyId = req.query.company_id || null;
-  const superadmin = await isSuperAdmin(userId);
+  const superadmin = await isSuperAdmin(userId) || await require('../utils/readonlyGovernance').roReadsAll(req);
   const canManage = superadmin || await hasPermission(userId, companyId || req.user.company_id, 'manage_forms');
   if (!canManage) return res.status(403).json({ error: 'Insufficient permissions' });
 

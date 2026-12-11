@@ -137,7 +137,7 @@ export default function TrainingPortal() {
           {/* Managers and superadmins point the portal at a company. A trainee
               never sees this: they have exactly one company, and a picker with
               one entry is a control that does nothing. */}
-          {canManage && (companies.length > 1 || scope.superadmin) && (
+          {(canManage || scope.superadmin) && (companies.length > 1 || scope.superadmin) && (
             <div style={{ minWidth: 200 }}>
               <span className="text-[10px] font-bold uppercase tracking-wider mb-1 flex items-center gap-1"
                 style={{ color: 'var(--color-text-secondary)' }}>

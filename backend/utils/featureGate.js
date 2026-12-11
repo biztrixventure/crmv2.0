@@ -69,6 +69,10 @@ function requireFeature(featureKey) {
     try {
       // Superadmin bypasses all feature gates
       if (req.user?.role === 'superadmin') return next();
+      // A readonly admin has no company, so a per-company switch can only be
+      // answered by the catalog default. They read every company's data, and
+      // readonlyGuard refuses their writes, so the gate has nothing to protect.
+      if (req.user?.role === 'readonly_admin') return next();
 
       const companyId = req.user?.company_id || null;
       const enabled   = await isFeatureEnabled(featureKey, companyId, req.user?.id);

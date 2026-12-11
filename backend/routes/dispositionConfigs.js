@@ -66,7 +66,7 @@ router.get('/all', async (req, res) => {
   try {
     const userId    = req.user.id;
     const companyId = req.user.company_id;
-    const sa        = await isSuperAdmin(userId);
+    const sa        = await isSuperAdmin(userId) || await require('../utils/readonlyGovernance').roReadsAll(req);
     if (!sa && !ADMIN_ROLES.includes(req.user.role)) {
       return res.status(403).json({ error: 'Admin access required' });
     }

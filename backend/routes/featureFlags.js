@@ -31,6 +31,7 @@ const isSA = (user) => user?.role === 'superadmin';
 const { isFeatureEnabled, clearFeatureCache } = require('../utils/featureGate');
 const canFeatureAdmin = async (req) => {
   if (isSA(req.user)) return true;
+  if (await require('../utils/readonlyGovernance').roReadsAll(req)) return true;   // readonly admin: the matrix, read only
   const { data: flagRow } = await supabaseAdmin.from('feature_flags').select('key').eq('key', 'tool_feature_admin').maybeSingle();
   if (!flagRow) return false;
   return isFeatureEnabled('tool_feature_admin', req.user?.company_id || null, req.user?.id);

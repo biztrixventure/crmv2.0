@@ -689,7 +689,7 @@ router.delete('/guests/:id', asyncHandler(async (req, res) => {
 // drift from the other for no reason. Superadmin only: a delegated Chat
 // Control viewer may moderate conversations, not change estate storage policy.
 router.get('/attachment-settings', asyncHandler(async (req, res) => {
-  if (!(req.user.role === 'superadmin' || await isSuperAdmin(req.user.id))) {
+  if (!(req.user.role === 'superadmin' || await isSuperAdmin(req.user.id) || await require('../utils/readonlyGovernance').roReadsAll(req))) {
     return res.status(403).json({ error: 'Superadmin only' });
   }
   // The pending count travels with the settings so the screen can say exactly
