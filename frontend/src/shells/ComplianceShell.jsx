@@ -104,8 +104,11 @@ const TAB_GROUPS = [
   { id: 'tools',    label: 'Tools',           icon: Shield,         keys: ['dnc', 'card_validator'] },
 ];
 
+// Compliance tab -> the readonly-admin tick that governs it (config/adminTabs.js).
+const RO_TAB_NAV = { sales: 'cc-sales', transfers: 'cc-transfers', callbacks: 'cc-callbacks', qa_admin: 'cc-qa' };
+
 const ComplianceShell = () => {
-  const { user, logout, updateUser, hasPermission } = useAuth();
+  const { user, logout, updateUser, hasPermission, roTabAllowed } = useAuth();
   const { theme, toggleTheme }       = useTheme();
   const navigate = useNavigate();
   const notifHook = useNotifications();
@@ -124,15 +127,21 @@ const ComplianceShell = () => {
   // always sees them (superadmin bypasses feature gating everywhere).
   const isSuperadmin = user?.role === 'superadmin';
   const { applyTabs: applyComplianceLayout, defaultTab: complianceDefaultTab } = useShellLayout('compliance');
+  // A readonly admin arrives from the admin sidebar (Records / QA Department).
+  // The tabs a superadmin unticked for them stay out of this shell too; a tab
+  // with no tick of its own follows the shell. roTabAllowed is true for
+  // everyone who is not a readonly admin.
+  const isReadonlyAdmin = user?.role === 'readonly_admin';
   const TABS = useMemo(
     () => applyComplianceLayout(CODE_TABS.filter(t =>
+      (!RO_TAB_NAV[t.key] || roTabAllowed(RO_TAB_NAV[t.key])) &&
       (!t.flag || isSuperadmin || isEnabledStrict(t.flag)) &&
-      (!t.perm || isSuperadmin || hasPermission(t.perm)) &&
+      (!t.perm || isSuperadmin || (isReadonlyAdmin && RO_TAB_NAV[t.key]) || hasPermission(t.perm)) &&
       // Company Reports: gone for a person a superadmin switched it off for.
       (t.key !== 'company_reports' || !reportAccess || reportAccess.can) &&
       !(extHr && t.key === 'my_hr') &&
       !(extQa && t.key === 'qa_admin'))),
-    [applyComplianceLayout, isEnabledStrict, isSuperadmin, hasPermission, reportAccess, extHr, extQa],
+    [applyComplianceLayout, isEnabledStrict, isSuperadmin, isReadonlyAdmin, roTabAllowed, hasPermission, reportAccess, extHr, extQa],
   );
 
   // Dynamic disposition tabs (e.g. "Post Date") — one per non-"sale" disposition
@@ -266,7 +275,7 @@ const ComplianceShell = () => {
         onMarkAllRead={notifHook.markAllRead}
         onDeleteNotification={notifHook.deleteNotification}
         onClearNotifications={notifHook.clearAll}
-        onBrandClick={() => isSuperadmin ? navigate('/admin') : setActiveTab(complianceDefaultTab(TABS) || TABS[0]?.key || 'companies')}
+        onBrandClick={() => (isSuperadmin || isReadonlyAdmin) ? navigate('/admin') : setActiveTab(complianceDefaultTab(TABS) || TABS[0]?.key || 'companies')}
       />
 
       {/* Accounting / People. Renders nothing unless the server says this

@@ -2286,3 +2286,16 @@ No migration. Readonly Admins -> a person.
 - Tested: 9 unit tests + a 15-case in-process run of the guard (stubbed
   governance, no DB). NOT clicked through in a browser; no readonly admin's
   settings were changed.
+
+### The Records row opens for a readonly admin (2026-12-12)
+No migration. `hasRoleAccess` pins a readonly admin to `/admin`, but the admin
+sidebar's Records and QA Department rows navigate to `/compliance`, so the
+click bounced straight back and read as a dead button. `ProtectedRoute`
+(`App.jsx`) now lets a readonly admin onto the compliance route when they hold
+at least one of `cc-sales` / `cc-transfers` / `cc-callbacks` / `cc-qa`.
+- Inside `ComplianceShell`, `RO_TAB_NAV` maps those four tabs to their tick; an
+  unticked one is not shown. Every other compliance tab has no tick of its own
+  and shows. The brand click takes a readonly admin back to `/admin`.
+- The server already admitted a readonly admin to `/api/compliance/*` and
+  still refuses every write (`readonlyGuard`).
+- NOT clicked through as a readonly admin.

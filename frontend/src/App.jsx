@@ -44,9 +44,18 @@ const PageSpinner = () => <BrandedLoader />;
 // requireFlag: access is granted purely by a strict feature flag, regardless of
 // role — used by the opt-in Custom Access workspace.
 const ProtectedRoute = ({ children, requiredRole = null, requireFlag = null }) => {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, roTabAllowed } = useAuth();
   const { isEnabledStrict, loading: flagsLoading } = useFeatureFlags();
   if (!isAuthenticated) return <Navigate to="/login" />;
+  // The admin sidebar's Records / QA Department rows open the compliance shell.
+  // hasRoleAccess pins a readonly admin to /admin, so the click bounced straight
+  // back and looked like a dead button. They may enter when the superadmin gave
+  // them at least one of those tabs; the shell then shows only what was given,
+  // and the server still refuses every write.
+  if (requiredRole === 'compliance_manager' && user?.role === 'readonly_admin'
+    && ['cc-sales', 'cc-transfers', 'cc-callbacks', 'cc-qa'].some(id => roTabAllowed(id))) {
+    return children;
+  }
   if (requireFlag) {
     if (flagsLoading) return <BrandedLoader />;
     if (!isEnabledStrict(requireFlag)) return <Navigate to={getRoleRoute(user?.role)} />;
