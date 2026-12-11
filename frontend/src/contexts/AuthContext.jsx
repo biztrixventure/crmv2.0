@@ -142,6 +142,39 @@ export const AuthProvider = ({ children }) => {
     return () => { if (timerRef.current) clearTimeout(timerRef.current); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A readonly admin's tabs / buttons / exports are set by a superadmin while
+  // they are signed in. Their settings ride on the user object, which was read
+  // once per page load -- so a tab unticked for them stayed in their sidebar
+  // until they happened to reload. Ask again when they come back to the window
+  // and once a minute while it is open, and swap the user ONLY when the
+  // settings really changed (a new object re-renders the whole shell).
+  const userRole = user?.role;
+  useEffect(() => {
+    if (userRole !== 'readonly_admin' || !token) return undefined;
+    let stopped = false;
+    const check = () => {
+      if (stopped || document.visibilityState === 'hidden') return;
+      client.get('auth/me').then(res => {
+        if (stopped || !res?.data) return;
+        setUser(prev => {
+          if (JSON.stringify(prev?.governance ?? null) === JSON.stringify(res.data.governance ?? null)
+            && prev?.role === res.data.role && prev?.role_name === res.data.role_name) return prev;
+          localStorage.setItem('user', JSON.stringify(res.data));
+          return res.data;
+        });
+      }).catch(() => {});
+    };
+    const timer = setInterval(check, 60000);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [userRole, token]);
+
   const hasPermission = useCallback((name) => {
     if (!user) return false;
     if (user.role === "superadmin") return true;
