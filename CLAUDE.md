@@ -2299,3 +2299,15 @@ at least one of `cc-sales` / `cc-transfers` / `cc-callbacks` / `cc-qa`.
 - The server already admitted a readonly admin to `/api/compliance/*` and
   still refuses every write (`readonlyGuard`).
 - NOT clicked through as a readonly admin.
+
+### Support desk: the 1st Monthly Status is set from the policy screen (2026-12-12)
+No migration. Toolbar button **1st Monthly Status** on `PolicyScreen` (and a
+"1st Monthly Status" field in Details), for ANY policy -- active or cancelled,
+inside the First Monthly window or not. It is the lists' own dialog
+(`StepDialog`, step `final`) and the lists' own route
+(`POST /support/first-monthly/:saleId/steps`, which never refused a cancelled
+policy), so nothing is stored differently: First Monthly Approved / Declined /
+Other, the Delinquent tab (cancelled + declined), the History and the Work Log
+re-derive from the same `first_monthly_steps` row. `work.can_fm_status` =
+`access.canWork`; `fmCfg` = `me.first_monthly`, passed by `SupportWorkspace`.
+NOT clicked through in a browser.

@@ -284,6 +284,7 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
           actions={me.actions}
           noteKinds={me.note_kinds}
           cancelReasons={me.cancel_reasons}
+          fmCfg={me.first_monthly}
           mode={embedded ? 'view' : 'work'}
           position={!openSale && openIdx >= 0 ? { index: (whole ? 0 : (page - 1) * PAGE) + openIdx, total: shownTotal } : null}
           onPrev={!openSale && openIdx > 0 ? () => openAt(openIdx - 1) : null}

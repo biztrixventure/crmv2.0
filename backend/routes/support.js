@@ -745,6 +745,8 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
       can_note: access.canWork,
       can_cancel: access.canWork && sale.status === 'closed_won',
       can_monthly_date: access.canWork && !CANCELLED.includes(sale.status),
+      // The 1st Monthly Status may be set on ANY policy, active or cancelled.
+      can_fm_status: access.canWork,
       // The closer's card confirmation (mig 367): agents, the support manager,
       // compliance and superadmin. Not readonly_admin.
       can_card: cardConfirm.canView(access.role, { supportManager: access.isManager }),

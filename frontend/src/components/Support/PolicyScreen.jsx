@@ -22,13 +22,14 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ArrowLeft, ChevronLeft, ChevronRight, PhoneCall, CheckCircle2, XCircle, RotateCcw,
-  RefreshCw, IdCard, Car, UserPlus, MessageSquarePlus, FilePen, Ban, CalendarClock, PhoneOutgoing,
+  RefreshCw, IdCard, Car, UserPlus, MessageSquarePlus, FilePen, Ban, CalendarClock, PhoneOutgoing, BadgeDollarSign,
 } from 'lucide-react';
 import client from '../../api/client';
 import SxDialog from './SxDialog';
 import NoteDialog from './NoteDialog';
 import CancelPolicyDialog from './CancelPolicyDialog';
 import MonthlyDateDialog from './MonthlyDateDialog';
+import StepDialog from './StepDialog';
 import { SortTh, useClientSort } from './sxSort';
 import {
   money, day, dateTime, num, saleStatus, caseStatus, pretty, vehicle, localInputToIso, errText,
@@ -46,8 +47,9 @@ const Fld = ({ label, value, cls = '', span = '' }) => (
 
 export default function PolicyScreen({
   saleId, position, onPrev, onNext, onBack, onChanged,
-  outcomes = [], actions = [], mode = 'work', noteKinds = [], cancelReasons = [],
+  outcomes = [], actions = [], mode = 'work', noteKinds = [], cancelReasons = [], fmCfg = null,
 }) {
+  const [settingStatus, setSettingStatus] = useState(false);   // the 1st Monthly Status is being set
   const [noteFor, setNoteFor] = useState(null);     // comment / policy update, no call logged
   const [cancelling, setCancelling] = useState(false);
   const [movingDate, setMovingDate] = useState(false);   // the 1st monthly date is being changed
@@ -234,6 +236,7 @@ export default function PolicyScreen({
   const p = data.policy;
   const c = data.case;
   const f = p.form || {};
+  const fmFinal = (data.first_monthly || []).find((x) => x.step === 'final') || null;   // the 1st Monthly Status, if set
   const st = saleStatus(p.status);
   const cs = c ? caseStatus(c.status) : null;
   const isWork = mode === 'work';
@@ -277,6 +280,9 @@ export default function PolicyScreen({
               onClick={() => setNoteFor({ saleId: p.id, customer: p.customer_name, kind: 'comment' })}><MessageSquarePlus size={15} /> Comment</button>
             <button type="button" className="sx-tool" disabled={!data.work?.can_monthly_date} title="Change the date of the first monthly payment on this policy"
               onClick={() => setMovingDate(true)}><CalendarClock size={15} /> 1st Monthly Date</button>
+            {/* Any policy, active or cancelled: the lists re-sort themselves from the status. */}
+            <button type="button" className="sx-tool" disabled={!data.work?.can_fm_status || !fmCfg} title="Set whether the first monthly payment was received"
+              onClick={() => setSettingStatus(true)}><BadgeDollarSign size={15} /> 1st Monthly Status</button>
             <span className="sx-tool-sep" />
             <button type="button" className="sx-tool" onClick={() => open('saved')} disabled={!mine || c?.status !== 'open'}><CheckCircle2 size={15} /> Customer Saved</button>
             <button type="button" className="sx-tool" onClick={() => open('lost')} disabled={!mine}><XCircle size={15} /> Not Saved</button>
@@ -368,6 +374,7 @@ export default function PolicyScreen({
           <Fld label="Term Months" value={f.PlanDuration} />
           <Fld label="Monthly Date" value={monthlyDate(f.Monthly_Date)} />
           <Fld label="Payment Duration" value={f.Payment_Duration} />
+          <Fld label="1st Monthly Status" value={fmFinal?.result_label || 'No status yet'} cls={fmFinal ? fmTone(fmFinal.result) : ''} />
 
           <Fld label="Vehicle Odometer" value={num(p.car_miles) || f.Miles} />
           <Fld label="State" value={f.State} />
@@ -520,6 +527,20 @@ export default function PolicyScreen({
         <NoteDialog target={noteFor} kinds={noteKinds} onClose={() => setNoteFor(null)}
           onSaved={async (k) => {
             setNoteFor(null); setFlash(k === 'policy_update' ? 'Policy update logged.' : k === 'follow_up_call' ? 'Follow-up call logged.' : 'Comment added.');
+            await load(); setTab('history'); onChanged?.();
+          }} />
+      )}
+      {settingStatus && fmCfg && (
+        <StepDialog fmCfg={fmCfg}
+          target={{
+            saleId: p.id, step: 'final', stepLabel: '1st Monthly Status', customer: p.customer_name, phone: p.customer_phone,
+            policy: p.policy_number || p.reference_no,
+            monthlyDate: /^\d{4}-\d{2}-\d{2}$/.test(f.Monthly_Date || '') ? f.Monthly_Date : '',
+            result: fmFinal?.result || '', note: fmFinal?.note || '',
+          }}
+          onClose={() => setSettingStatus(false)}
+          onSaved={async () => {
+            setSettingStatus(false); setFlash('1st monthly status saved.');
             await load(); setTab('history'); onChanged?.();
           }} />
       )}
