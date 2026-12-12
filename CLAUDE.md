@@ -2311,3 +2311,12 @@ Other, the Delinquent tab (cancelled + declined), the History and the Work Log
 re-derive from the same `first_monthly_steps` row. `work.can_fm_status` =
 `access.canWork`; `fmCfg` = `me.first_monthly`, passed by `SupportWorkspace`.
 NOT clicked through in a browser.
+
+### First Monthly: a Status date filter (2026-12-12)
+No migration. A second `SxDateRange`, **Status date**, beside Policy date on
+First Monthly: the day the 1st Monthly Status was last changed
+(`steps.final.done_at`, as a US Eastern day). It filters the LOADED tab in the
+browser, before the column filters, so Export writes what is shown. A policy
+with no status yet has no such day and drops out. The tab counts come from the
+server and still count every policy (the note under the bar says so). Kept in
+`fmKeep.statusRange`. NOT clicked through in a browser.

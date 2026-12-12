@@ -39,7 +39,7 @@
 // One component, two homes: the agent's desk (canWork) and Support Reports
 // (read-only, with Export).
 // ============================================================================
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw, Search, Download, PhoneCall, PhoneOutgoing, MessageSquarePlus, FilePen } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
@@ -79,10 +79,18 @@ const cellText = (s) => {
   return typeof w === 'function' ? w(s) : (w || '');
 };
 
+// A timestamp's day in US Eastern, as YYYY-MM-DD (what the date filter compares).
+const etDay = (v) => {
+  const d = v ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : '';
+};
+
 export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport, keep }) {
   const kept = keep || {};
   const [view, setView] = useState(kept.view || 'due');
   const [range, setRange] = useState(kept.range || { from: '', to: '' });   // '' = no policy-date filter
+  // The day the 1st Monthly Status was last changed. Filters the loaded tab.
+  const [statusRange, setStatusRange] = useState(kept.statusRange || { from: '', to: '' });
   const [searchInput, setSearchInput] = useState(kept.search || '');
   const [search, setSearch] = useState(kept.search || '');
   const [data, setData] = useState(null);
@@ -95,7 +103,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
 
   // Written during render, not in an effect: an effect's write can be lost when
   // the parent unmounts this list in the same commit that opens a policy.
-  if (keep) { keep.view = view; keep.range = range; keep.search = search; }
+  if (keep) { keep.view = view; keep.range = range; keep.search = search; keep.statusRange = statusRange; }
 
   const fmCfg = me.first_monthly || { follow_ups: [], results: [], statuses: [] };
   const followUps = data?.follow_ups || fmCfg.follow_ups || [];
@@ -126,7 +134,17 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
 
   // One filter per column, all from the same loaded list, so the lists offered
   // and the rows left always agree.
-  const loaded = data?.policies || NO_ROWS;
+  // Status date: a policy with no status yet has no such day, so it drops out.
+  const byStatusDay = !!(statusRange.from || statusRange.to);
+  const loaded = useMemo(() => {
+    const all = data?.policies || NO_ROWS;
+    if (!byStatusDay) return all;
+    return all.filter((r) => {
+      const s = r.steps?.final;
+      const d = s?.state === 'done' ? etDay(s.done_at) : '';
+      return !!d && (!statusRange.from || d >= statusRange.from) && (!statusRange.to || d <= statusRange.to);
+    });
+  }, [data, byStatusDay, statusRange.from, statusRange.to]);
   const COLS = [
     ['policy_date', 'Policy date'], ['monthly', '1st Monthly date'], ['phone', 'CLI'], ['customer', 'Customer'],
     ['client', 'Client'], ['policy', 'Policy #'], ['status', 'Status'],
@@ -197,6 +215,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
           </button>
         ))}
         <SxDateRange value={range} onChange={setRange} label="Policy date" emptyLabel="All dates" />
+        <SxDateRange value={statusRange} onChange={setStatusRange} label="Status date" emptyLabel="All dates" />
         <label htmlFor="fm-search">Search:</label>
         <input id="fm-search" className="sx-input" style={{ width: 180 }} value={searchInput} onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Phone, name or policy #" />
@@ -220,6 +239,13 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
           {' '}<b>(file)</b> = from the uploaded payment report.
           {' '}Click any column name to filter or sort by it. <b>Follow-up calls</b> = calls you made to the customer.
         </div>
+        {byStatusDay && (
+          <div className="sx-note" style={{ marginBottom: 6 }}>
+            Status date: {loaded.length.toLocaleString()} of {(data?.policies || NO_ROWS).length.toLocaleString()} on this tab had their 1st Monthly Status
+            changed in the dates you picked. The numbers on the tabs count every policy.{' '}
+            <button type="button" className="sx-link" onClick={() => setStatusRange({ from: '', to: '' })}>Clear status date</button>
+          </div>
+        )}
         {cols.active.length > 0 && (
           <div className="sx-note" style={{ marginBottom: 6 }}>
             Filtered by {cols.active.map((k) => colLabel[k] || k).join(', ')}: {visible.length.toLocaleString()} of {loaded.length.toLocaleString()} on this tab.{' '}
