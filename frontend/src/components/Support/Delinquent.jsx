@@ -77,7 +77,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
     <>
       <div className="sx-searchbar">
         <b>Delinquent{data ? ` (${data.total})` : ''}</b>
-        <span>Policy cancelled and first monthly payment not received.</span>
+        <span>Policy cancelled and first monthly payment not received, or 1st Monthly Status "Cancelled".</span>
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
         <ChartsButton title="Delinquent" disabled={!rows.sorted.length} rows={cols.visible} cell={cols.cell}
           dims={[['status', '1st Monthly Status'], ['reason', 'Cancellation reason'], ['client', 'Client'], ['cancelled', 'Cancelled on'], ['changed', 'Status changed on']]} />
@@ -90,7 +90,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
         <div className="sx-hint" style={{ marginBottom: 6 }}>
           Every cancelled policy whose 1st Monthly Status is a decline. It fills itself: no report file is uploaded.
           An active policy with a declined payment is not here; it is on First Monthly, Declined, where it is called.
-          It moves here when the policy is cancelled.{canWork ? ' Click a status to change it.' : ''} Click any column name to filter or sort by it.
+          It moves here when the policy is cancelled. A policy whose 1st Monthly Status is "Cancelled" is here too, active or not.{canWork ? ' Click a status to change it.' : ''} Click any column name to filter or sort by it.
         </div>
         {cols.active.length > 0 && (
           <div className="sx-note" style={{ marginBottom: 6 }}>
@@ -108,7 +108,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
             <tbody>
               {!loading && rows.sorted.length === 0 && (
                 <tr><td colSpan={COLS.length}><div className="sx-empty">
-                  {cols.active.length ? 'Nobody on the list matches the filters.' : 'No cancelled policy has a declined first monthly payment.'}
+                  {cols.active.length ? 'Nobody on the list matches the filters.' : 'No cancelled policy has a declined first monthly payment, and none has the status "Cancelled".'}
                 </div></td></tr>
               )}
               {rows.sorted.map((r) => (

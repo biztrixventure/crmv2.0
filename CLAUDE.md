@@ -2430,3 +2430,11 @@ No migration.
   tab named Other. They now have NO tab of their own (`null`): they are on All
   (and on Due today while a step is due). `DECLINED_KEYS` is unaffected.
 - NOT clicked through in a browser.
+
+### The status "Cancelled" is on Delinquent (2026-12-16)
+No migration. `GET /support/delinquent` also lists every policy whose 1st
+Monthly Status is "Cancelled" (key `refund_request`, `DELINQUENT_ALWAYS` in
+`routes/support.js`), WHATEVER the policy's own status. Declined statuses
+still need a cancelled policy. An active policy there has a blank "Cancelled
+on". On First Monthly such a row is on All only (no tab of its own). Changing
+the status to anything else takes it off. NOT clicked through in a browser.

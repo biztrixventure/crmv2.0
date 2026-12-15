@@ -1411,16 +1411,20 @@ router.post('/report-uploads/:id/undo', gate(async (req, res, access) => {
 // A row leaves when the status is changed to something that is not a decline,
 // or when compliance makes the policy active again.
 // Scoped by the caller's clients like every other list on the desk.
+// 2026-12-16: the 1st Monthly Status "Cancelled" (key refund_request) is here
+// too, WHATEVER the policy's own status -- the agent has said the payment is
+// off, so the policy is a record here and not a call on First Monthly.
+const DELINQUENT_ALWAYS = ['refund_request'];
 router.get('/delinquent', gate(async (req, res, access) => {
   const { data: declined, error } = await supabaseAdmin.from('first_monthly_steps')
-    .select('sale_id, result, source, note, done_at').eq('step', 'final').in('result', fm.DECLINED_KEYS)
+    .select('sale_id, result, source, note, done_at').eq('step', 'final').in('result', [...fm.DECLINED_KEYS, ...DELINQUENT_ALWAYS])
     .order('done_at', { ascending: false }).limit(5000);
   if (error) return res.status(500).json({ error: error.message });
   const steps = (declined || []).filter(d => d.sale_id);
   const saleBy = {};
   for (let i = 0; i < steps.length; i += 100) {
     const { data: s } = await scopeSales(supabaseAdmin.from('sales').select(SALE_LIST_COLS), access)
-      .in('id', steps.slice(i, i + 100).map(d => d.sale_id)).in('status', CANCELLED);
+      .in('id', steps.slice(i, i + 100).map(d => d.sale_id));
     (s || []).forEach(x => { saleBy[x.id] = x; });
   }
   const reasons = Object.fromEntries((await cancelReasons()).map(r => [r.key, r.label]));
@@ -1428,6 +1432,7 @@ router.get('/delinquent', gate(async (req, res, access) => {
   steps.forEach(d => {
     const sale = saleBy[d.sale_id];
     if (!sale) return;
+    if (!CANCELLED.includes(sale.status) && !DELINQUENT_ALWAYS.includes(d.result)) return;
     out.push({
       sale_id: sale.id, policy_number: sale.policy_number || sale.reference_no, customer_name: sale.customer_name,
       cancel_reason: reasons[sale.cancellation_reason_key] || '',
