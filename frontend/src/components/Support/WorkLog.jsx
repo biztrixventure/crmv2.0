@@ -18,6 +18,7 @@ import client from '../../api/client';
 import { todayET } from '../../utils/timezone';
 import SxDateRange, { RANGE_PRESETS } from './SxDateRange';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
+import ChartsButton from './SxCharts';
 import { dateTime, day, etDay, errText } from './supportFormat';
 
 const last7 = () => RANGE_PRESETS.find((p) => p.key === '7d').range(todayET());
@@ -93,6 +94,8 @@ export default function WorkLog({ onOpenSale, onExport, keep = {}, everyone: all
         <button type="submit" className="sx-btn"><Search size={14} /> Search</button>
         {search && <button type="button" className="sx-btn" onClick={() => { setSearchInput(''); setSearch(''); }}>Clear</button>}
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
+        <ChartsButton title="Work Log" disabled={!rows.sorted.length} rows={cols.visible} cell={cols.cell}
+          dims={[['action', 'Action'], ['who', 'Who'], ['area', 'Where'], ['client', 'Client'], ['when', 'Day']]} />
         {onExport && data && (
           <button type="button" className="sx-btn" onClick={exportRows} disabled={!rows.sorted.length}><Download size={14} /> Export</button>
         )}

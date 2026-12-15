@@ -16,6 +16,7 @@ import { Search, RefreshCw, Clock, CheckCircle2 } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
+import ChartsButton from './SxCharts';
 import { dateTime, day, etDay, errText } from './supportFormat';
 
 const VIEWS = [['all', 'All'], ['open', 'Waiting for closer'], ['done', 'Closer replied']];
@@ -94,6 +95,8 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
         <button type="submit" className="sx-btn"><Search size={14} /> Search</button>
         {search && <button type="button" className="sx-btn" onClick={() => { setSearchInput(''); setSearch(''); }}>Clear</button>}
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
+        <ChartsButton title="Tagged Closers" disabled={!rows.sorted.length} rows={cols.visible} cell={cols.cell}
+          dims={[['status', 'Status'], ['closer', 'Closer'], ...(data?.all_agents ? [['agent', 'Tagged by']] : []), ['client', 'Client'], ['tagged', 'Tagged on'], ['replied', 'Replied on']]} />
       </form>
 
       <div className="sx-body" style={{ paddingTop: 8 }}>

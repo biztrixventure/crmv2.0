@@ -92,7 +92,10 @@ const FINAL_STATUSES = [
   { key: 'pick_up_card',           label: 'Declined - Pick Up Card',        match: 'pick up card' },
   { key: 'account_closed',         label: 'Declined - Account Closed',      match: 'the account was closed' },
   { key: 'recurring_stopped',      label: 'Declined - Customer Stopped Recurring Payment', match: 'cardholder requested' },
-  { key: 'refund_request',         label: 'Refund Request',                 match: 'refund request' },
+  // Shown as "Cancelled" since 2026-12-16 (it read "Refund Request"). The KEY
+  // is unchanged, so anything saved with it and a report's "refund request"
+  // reason still land here.
+  { key: 'refund_request',         label: 'Cancelled',                      match: 'refund request' },
   { key: 'other',                  label: 'Other' },
 ];
 // The list before mig 361. No longer offered, but a status already saved with

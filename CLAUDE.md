@@ -2366,3 +2366,35 @@ OFF by default: `send_metrics`, `read_people`, `act_on_deactivation`. Guide:
   people with figures have no dialer id. Nothing has been sent: no link is
   switched on. NOT clicked through in a browser; the HRMS answers (roster
   shape, webhook delivery) are handled tolerantly but untested against the real thing.
+
+### Support desk: Charts on every list, "Refund Request" reads "Cancelled" (2026-12-16)
+No migration.
+- **The 1st Monthly Status option "Refund Request" is now labelled "Cancelled"**
+  (`FINAL_STATUSES` in `utils/firstMonthly.js`). Label only: the KEY is still
+  `refund_request` (0 rows used it on the day), still in `NEUTRAL_KEYS` (the
+  "Other" tab), and a report's "refund request" reason still maps to it. It is
+  a payment status, NOT the policy's status: it does not cancel the sale. The
+  legacy key `cancelled` ("Customer cancelled") is a different, retired status.
+- **Charts button** = `components/Support/SxCharts.jsx`, one component on every
+  list: First Monthly, Delinquent, Tagged Closers, Work Log, My Stats, the four
+  case lists, Cancelled / Active, Client Policies, Support & Retention, Agent
+  Report. **The chart is the list**: it counts the rows on screen after tab,
+  search, dates and column filters.
+- Three feeds: `rows` + `cell` + `dims` for a list loaded whole (`cell` is
+  `useColumnFilters().cell`, so a bar is worded as the column filter words it);
+  `load` + `dims` for a PAGED list (the server counts through
+  `/support/policies/facets`, the header filters' own endpoint); `charts` for
+  numbers already counted (Agent Report). A new list = one `<ChartsButton>`.
+- One measure, one fixed blue (`support.css`, not on the Colours screen). Day
+  columns draw in date order, by month past 31 days; anything else longest
+  first, top 12 + "Other".
+- NOT clicked through in a browser.
+
+### The notification panel fits a phone (2026-12-16)
+`NotificationBell.jsx` hung a 384px panel from the bell's right edge
+(`absolute right-0 w-96`), so on a phone it ran off the LEFT of the screen
+whenever the bell was not the last item in the header. It is measured when it
+opens: width `min(384, viewport - 16)`, shifted right by what would be cut
+off, height capped to the room under the bell; re-measured on resize / rotate.
+Measured, not `position: fixed`: a header with a backdrop blur becomes the box
+that "fixed" is fixed to. NOT checked on a real phone.

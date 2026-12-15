@@ -48,6 +48,7 @@ import NoteDialog from './NoteDialog';
 import MonthlyDateDialog from './MonthlyDateDialog';
 import SxDateRange from './SxDateRange';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
+import ChartsButton from './SxCharts';
 import { day, dateTime, dayOfStamp, saleStatus, errText } from './supportFormat';
 import { fmTone } from './fmTone';
 
@@ -56,7 +57,7 @@ const EMPTY = {
   due: 'Nothing is due today. Open "All" to see every policy in the list.',
   approved: 'No first monthly here is approved yet.',
   declined: 'No first monthly here is declined.',
-  other: 'No first monthly here has another status (refund request, other).',
+  other: 'No first monthly here has another status (cancelled, other).',
   all: 'No policies in this date range.',
 };
 const LIVE_TYPES = ['support_first_monthly_due'];
@@ -221,6 +222,8 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
           placeholder="Phone, name or policy #" />
         <button type="submit" className="sx-btn" disabled={loading}><Search size={14} /> Search</button>
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
+        <ChartsButton title="First Monthly" disabled={!rows.sorted.length} rows={visible} cell={cols.cell}
+          dims={[['final', '1st Monthly Status'], ['client', 'Client'], ['status', 'Policy status'], ['monthly', '1st Monthly date'], ['policy_date', 'Policy date'], ['calls', 'Follow-up calls']]} />
         {onExport && data && (
           <button type="button" className="sx-btn" disabled={!rows.sorted.length} onClick={exportRows}><Download size={14} /> Export</button>
         )}

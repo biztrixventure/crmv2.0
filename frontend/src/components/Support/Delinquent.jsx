@@ -18,6 +18,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Download } from 'lucide-react';
 import client from '../../api/client';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
+import ChartsButton from './SxCharts';
 import { day, dayOfStamp, errText } from './supportFormat';
 import { fmTone } from './fmTone';
 import StepDialog from './StepDialog';
@@ -78,6 +79,8 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
         <b>Delinquent{data ? ` (${data.total})` : ''}</b>
         <span>Policy cancelled and first monthly payment not received.</span>
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
+        <ChartsButton title="Delinquent" disabled={!rows.sorted.length} rows={cols.visible} cell={cols.cell}
+          dims={[['status', '1st Monthly Status'], ['reason', 'Cancellation reason'], ['client', 'Client'], ['cancelled', 'Cancelled on'], ['changed', 'Status changed on']]} />
         {onExport && data && (
           <button type="button" className="sx-btn" disabled={!rows.sorted.length} onClick={exportRows}><Download size={14} /> Export</button>
         )}

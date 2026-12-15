@@ -35,6 +35,7 @@ import FollowUpSetup from './FollowUpSetup';
 import SupportColorStyle from './supportColors';
 import SupportColorsEditor from './SupportColorsEditor';
 import { SortTh, PickTh, useClientSort, useColumnFilters } from './sxSort';
+import ChartsButton from './SxCharts';
 import { dateTime, day, etDay, caseStatus, errText, toneClass } from './supportFormat';
 import './support.css';
 
@@ -82,6 +83,8 @@ const downloadCsv = async (name, header, rows, filters) => {
 
 const yn = (v) => (v ? 'Yes' : 'No');
 const NO_ROWS = [];
+// What the Agent Report charts: one chart per measure, one bar per agent.
+const AGENT_CHARTS = [['calls', 'Calls'], ['saved', 'Saved'], ['lost', 'Not saved'], ['follow_up_calls', 'Follow-up calls'], ['fm_calls', '1st-monthly calls']];
 const CALL_COLS = [
   ['when', 'Date / Time (ET)'], ['agent', 'Agent'], ['customer', 'Customer'], ['client', 'Client'], ['policy', 'Policy #'],
   ['notes', 'Inquiry'], ['cancel', 'Cancel request'], ['refund', 'Refund'], ['action', 'Action taken'],
@@ -236,7 +239,10 @@ export default function SupportReports() {
                       <div className="sx-stat"><b>{t.policy_updates}</b>Policy updates</div>
                       <div className="sx-stat"><b>{t.follow_up_calls || 0}</b>Follow-up calls</div>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginBottom: 6 }}>
+                      <ChartsButton title="Agent Report" disabled={!report.agents.length}
+                        charts={AGENT_CHARTS.map(([k, label]) => ({ title: `${label} by agent`, items: report.agents.map((a) => ({ key: a.user_id || a.agent_id || a.name, label: a.name || '(no name)', count: Number(a[k]) || 0 })) }))
+                          .concat([{ title: 'How calls ended', items: (report.outcomes || []).map((o) => ({ key: o.key || o.label, label: o.label, count: Number(o.count) || 0 })) }])} />
                       <button type="button" className="sx-btn" disabled={!report.agents.length}
                         onClick={() => exportCsv(`support-agents_${report.range.date_from}_${report.range.date_to}.csv`,
                           AGENT_COLS.map(([, label]) => (label === 'Save rate' ? 'Save rate %' : label)),
@@ -300,6 +306,8 @@ export default function SupportReports() {
                         {callCols.active.length > 0 && <> {callRows.sorted.length} match. <button type="button" className="sx-link" onClick={callCols.clear}>Clear all filters</button></>}
                       </span>
                       <span className="sx-spacer" />
+                      <ChartsButton title="Support & Retention" disabled={!callRows.sorted.length} rows={callCols.visible} cell={callCols.cell}
+                        dims={[['outcome', 'Outcome'], ['agent', 'Agent'], ['client', 'Client'], ['action', 'Action taken'], ['status', 'Case'], ['cancel', 'Cancellation request'], ['escalated', 'Escalated to the closer'], ['when', 'Day']]} />
                       <button type="button" className="sx-btn" disabled={!report.calls.length}
                         onClick={() => exportCsv(`support-calls_${report.range.date_from}_${report.range.date_to}.csv`,
                           ['Date/Time (ET)', 'Agent', 'Name', 'Client', 'Policy #', 'Inquiry', 'Cancellation request', 'Refund Processed', 'Action Taken', 'Escalated to the closer', 'Outcome', 'Follow-up', 'Case'],

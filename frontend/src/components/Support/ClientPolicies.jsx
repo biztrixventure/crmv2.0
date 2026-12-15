@@ -14,6 +14,7 @@ import { Search, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 import client from '../../api/client';
 import { PolicyGrid, Legend, policyFacetLabel } from './SupportWorkspace';
 import { SortTh, useClientSort, usePolicyFilters } from './sxSort';
+import ChartsButton from './SxCharts';
 import { caseStatus, errText } from './supportFormat';
 
 const PAGE = 50;
@@ -153,6 +154,10 @@ export default function ClientPolicies({ me, onOpenSale }) {
           placeholder="Phone, name, policy number or VIN" />
         <button type="submit" className="sx-btn"><Search size={14} /> Search</button>
         {search && <button type="button" className="sx-btn" onClick={() => { setSearchInput(''); setSearch(''); setPage(1); }}>Clear</button>}
+        {/* a paged list: the server counts, with the filters the grid is using */}
+        <ChartsButton key={`${view}|${picked}|${search}|${pf.param || ''}`} title="Client Policies" disabled={!total}
+          load={(k) => pf.pick(k).loadOptions()}
+          dims={[['client', 'Client'], ['retention', 'Retention'], ['coverage', 'Coverage'], ['vehicle', 'Vehicle make'], ['status', 'Policy status']]} />
       </form>
 
       <div className="sx-body" style={{ paddingTop: 8 }}>

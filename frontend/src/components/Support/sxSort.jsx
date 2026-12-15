@@ -254,7 +254,9 @@ export function useColumnFilters(rows, getters, initial) {
   const clear = useCallback(() => setFilters({}), []);
   // The header props for column k.
   const pick = (k) => ({ options: optionsFor(k), value: filters[k] || null, onPick: (v) => setFilter(k, v) });
-  return { filters, active, visible, pick, clear };
+  // One cell as the filter reads it: [key, label]. The Charts button counts with it.
+  const cell = (k, row) => cellOf(getters[k], row);
+  return { filters, active, visible, pick, clear, cell };
 }
 
 // ── header filters on a PAGED policy list ───────────────────────────────────

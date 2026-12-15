@@ -252,3 +252,22 @@ label.sx-pop-item { cursor: pointer; }
 .fm-notes-btns { display: flex; gap: 4px; margin-top: 2px; }
 .fm-notes-btns .sx-tool { padding: 1px 6px; font-size: 11px; }
 .sx-status-pick { width: auto; min-width: 96px; padding: 1px 4px; background: #d9f7df; font-weight: 600; }
+
+/* -- Charts (SxCharts.jsx): the records on a list, counted by column -------- */
+/* One measure (a count), so one fixed blue; the desk's colours are fixed on
+   purpose and this follows them. */
+.sx-charts-host { display: contents; }
+.sx-charts-host .sx-dialog { width: min(1040px, 100%); }
+.sx-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 10px; }
+.sx-chart { background: var(--sx-panel); border: 1px solid var(--sx-line-soft); padding: 9px 10px 10px; min-width: 0; }
+.sx-chart h4 { margin: 0; font-size: 13px; font-weight: 700; color: var(--sx-ink); }
+.sx-chart-sub { font-size: 11px; color: var(--sx-ink-soft); margin: 1px 0 8px; }
+.sx-chart-rows { display: grid; gap: 4px; }
+.sx-chart-row { display: grid; grid-template-columns: minmax(70px, 34%) minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 12px; }
+.sx-chart-row:hover { background: #eef4fb; }
+.sx-chart-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sx-ink); }
+.sx-chart-track { display: block; height: 14px; border-left: 1px solid var(--sx-line); }
+.sx-chart-bar { display: block; height: 100%; background: #2f6fb5; border-radius: 0 4px 4px 0; }
+.sx-chart-bar.other { background: #8a97a6; }
+.sx-chart-num { min-width: 78px; text-align: right; font-variant-numeric: tabular-nums; color: var(--sx-ink); font-weight: 600; }
+.sx-chart-num i { font-style: normal; font-weight: 400; color: var(--sx-ink-soft); margin-left: 6px; }

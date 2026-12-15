@@ -45,6 +45,7 @@ import WorkLog from './WorkLog';
 import SupportColorStyle from './supportColors';
 import CancelPolicyDialog from './CancelPolicyDialog';
 import { SortTh, PickTh, useClientSort, useColumnFilters, usePolicyFilters, NONE } from './sxSort';
+import ChartsButton from './SxCharts';
 import {
   money, day, dateTime, saleStatus, caseStatus, vehicle, errText, outcomeOf, toneClass, caseRowTone, monthlyDate, etDay,
 } from './supportFormat';
@@ -331,6 +332,17 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
                 <button type="button" className="sx-link" onClick={() => { pf.clear(); cf.clear(); }}>Clear all filters</button>
               </div>
             )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+              {kind === 'policies' ? (
+                // a paged list: the server counts, with the filters the grid is using
+                <ChartsButton key={`${view}|${search}|${clientFilter}|${pf.param || ''}`} title={VIEWS.find((v) => v.key === view)?.label || 'Policies'}
+                  disabled={!shownTotal} load={(k) => pf.pick(k).loadOptions()}
+                  dims={[['client', 'Client'], ['retention', 'Retention'], ['coverage', 'Coverage'], ['vehicle', 'Vehicle make']]} />
+              ) : (
+                <ChartsButton title={VIEWS.find((v) => v.key === view)?.label || 'Cases'} disabled={!cf.visible.length} rows={cf.visible} cell={cf.cell}
+                  dims={[['outcome', 'Last outcome'], ...(embedded ? [['agent', 'Agent']] : []), ['client', 'Client'], ['policy_status', 'Policy status'], ['calls', 'Calls made'], ['last_call', 'Last call'], ['follow_up', 'Follow-up']]} />
+              )}
+            </div>
             <Legend outcomes={me.outcomes} colors={me.colors} />
             <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 285px)' }}>
               {kind === 'policies'
@@ -548,6 +560,8 @@ function StatsView({ stats, range, setRange, loading, error, onRefresh, outcomes
         <input id="sx-to" type="date" className="sx-input" style={{ width: 150 }} value={range.to} min={range.from}
           onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} />
         <button type="submit" className="sx-btn" disabled={loading}><RefreshCw size={14} /> Refresh</button>
+        <ChartsButton title="My Stats" disabled={!logCols.visible.length} rows={logCols.visible} cell={logCols.cell}
+          dims={[['outcome', 'Outcome'], ['client', 'Client'], ['when', 'Day'], ['notes', 'Notes']]} />
       </form>
       {error && <div className="sx-note bad">{error}</div>}
       {stats && (

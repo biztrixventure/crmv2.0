@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import SmartText from './SmartText';
 import { Bell, BellOff, Check, Trash2, X, DollarSign, Users, ArrowRight, Phone, ShieldCheck, RotateCcw, AlertCircle, AlertTriangle } from 'lucide-react';
 
@@ -45,6 +45,31 @@ const NotificationBell = ({
 }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  // Where the panel sits. It hangs from the bell's right edge at 384px wide,
+  // which on a phone runs off the LEFT of the screen whenever the bell is not
+  // the last thing in the header. So it is measured when it opens: never wider
+  // than the screen, pushed right by exactly what would have been cut off, and
+  // never taller than the room under the bell. Measured, not position:fixed --
+  // a header with a backdrop blur becomes the box that "fixed" is fixed to.
+  const [box, setBox] = useState({ width: 384, shift: 0, maxHeight: 520 });
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const place = () => {
+      const r = ref.current?.getBoundingClientRect();
+      if (!r) return;
+      const vw = document.documentElement.clientWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(384, vw - 16);
+      const left = r.right - width;                       // where the left edge would land
+      const shift = left < 8 ? 8 - left : 0;
+      const maxHeight = Math.max(240, Math.min(520, vh - (r.top + 48) - 12));
+      setBox((b) => (b.width === width && b.shift === shift && b.maxHeight === maxHeight ? b : { width, shift, maxHeight }));
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('orientationchange', place);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('orientationchange', place); };
+  }, [open]);
 
   // Close on outside click
   useEffect(() => {
@@ -98,12 +123,14 @@ const NotificationBell = ({
       {/* Dropdown */}
       {open && (
         <div
-          className="absolute right-0 top-12 w-96 rounded-2xl z-50 animate-scale-in"
+          className="absolute top-12 rounded-2xl z-50 animate-scale-in"
           style={{
+            right: -box.shift,
+            width: box.width,
             backgroundColor: 'var(--color-surface)',
             border: '1px solid var(--color-border)',
             boxShadow: 'var(--shadow-xl)',
-            maxHeight: '520px',
+            maxHeight: box.maxHeight,
             display: 'flex',
             flexDirection: 'column',
           }}
