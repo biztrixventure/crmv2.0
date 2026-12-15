@@ -20,6 +20,8 @@ const { pollPendingRecordings } = require('./qa2RecordingPoller');
 const { runQa2AutoAssign, purgeStaleQa2Assignments, purgeParkedQa2Calls, parkDuplicateStarvedCalls, tidyUnclassified } = require('./qa2AutoAssign');
 const { runCrmDayForAllCompanies } = require('./qa2CrmDay');
 const { pushSalesToHrms, hrmsConfig } = require('./hrmsSync');
+const { pushMetricsToHrms, hrmsMetricsConfig } = require('./hrmsMetrics');
+const { pullPeopleFromHrms, hrmsPeopleConfig } = require('./hrmsPeople');
 const { runWebhookDispatch, webhookInterval } = require('./webhookDispatcher');
 const { runBatchExpiry } = require('./batchExpiry');
 const ipAccess = require('./ipAccess');
@@ -242,6 +244,25 @@ function startBackgroundJobs() {
     _timers.push(setTimeout(pushHrms, 3 * 60 * 1000));
     _timers.push(setInterval(pushHrms, hrms.minutes * 60 * 1000));
     logger.info('JOBS', `hrms sales push every ${hrms.minutes}m (server settings: ${hrms.enabled ? hrms.keys.map(k => k.slug).join(', ') : 'none'}; plus Outgoing links)`);
+  }
+
+  // HRMS second step (mig 371). Both are OFF until a superadmin switches them
+  // on for an HR link (Connections -> Outgoing links): with no such link a run
+  // is one small select. The sales push above is a separate job and unchanged.
+  //   figures: each agent's transfers / sales / callbacks -> HRMS (utils/hrmsMetrics.js)
+  //   people:  roster + leave <- HRMS (utils/hrmsPeople.js)
+  // HRMS_METRICS_MINUTES / HRMS_PEOPLE_MINUTES = 0 turns a job off.
+  const hrmsFigures = hrmsMetricsConfig();
+  if (hrmsFigures.minutes > 0) {
+    const pushFigures = () => pushMetricsToHrms().catch(e => logger.warn('JOBS', `hrms figures push error: ${e.message}`));
+    _timers.push(setTimeout(pushFigures, 6 * 60 * 1000));
+    _timers.push(setInterval(pushFigures, hrmsFigures.minutes * 60 * 1000));
+  }
+  const hrmsPeople = hrmsPeopleConfig();
+  if (hrmsPeople.minutes > 0) {
+    const pullPeople = () => pullPeopleFromHrms().catch(e => logger.warn('JOBS', `hrms people pull error: ${e.message}`));
+    _timers.push(setTimeout(pullPeople, 4 * 60 * 1000));
+    _timers.push(setInterval(pullPeople, hrmsPeople.minutes * 60 * 1000));
   }
 
   // Connections (mig 348): CRM events out to other apps' webhooks. Each tick

@@ -37,6 +37,7 @@ const hrmsSyncRoutes = require('./routes/hrmsSync');
 // where HR / QA live when a company runs them outside the CRM.
 const extRoutes               = require('./routes/ext');
 const connectionsRoutes       = require('./routes/connections');
+const hrmsRoutes              = require('./routes/hrms');
 const externalModulesRoutes   = require('./routes/externalModules');
 const { integrationKey }      = require('./middleware/integrationKey');
 const statsRoutes = require('./routes/stats');
@@ -339,6 +340,8 @@ const keepRawBody = (req, res, buf) => { req.rawBody = buf.toString('utf8'); };
 app.use('/api/dialer/hook', express.json({ limit: '2mb', verify: keepRawBody }));
 app.use('/api/dialer/hook', express.urlencoded({ extended: true, limit: '2mb', verify: keepRawBody }));
 app.use('/api/dialer/hook', express.text({ type: ['text/*'], limit: '2mb', verify: keepRawBody }));
+// The HRMS signs its webhooks over the raw bytes too (routes/hrms.js, mig 371).
+app.use('/api/hrms/hook', express.json({ limit: '1mb', verify: keepRawBody }));
 
 // Body parser — raised from the 100kb default so announcements (and other
 // payloads) can carry embedded base64 images.
@@ -507,6 +510,11 @@ app.use('/api/kanban',
 // an integration key (Bearer crm_...), checked and rate-limited per key by
 // integrationKey. Before migration 348 it answers 503. docs/CONNECTIONS.md.
 app.use('/api/ext/v1', integrationKey, extRoutes);
+// Webhooks FROM the HRMS (mig 371): no JWT either -- the link's own token in
+// the URL plus an HMAC signature are the credential. routes/hrms.js.
+app.use('/api/hrms/hook',
+  rateLimit({ windowMs: 60 * 1000, max: 600, message: { error: 'Too many requests' } }),
+  hrmsRoutes.hook);
 
 // ============================================================================
 // PROTECTED ROUTES (auth required)
@@ -559,6 +567,7 @@ app.use('/api/payouts', authMiddleware, readonlyGuard, payoutsRoutes);
 app.use('/api/hrms-sync', authMiddleware, readonlyGuard, hrmsSyncRoutes);
 // Connections admin (superadmin only, gate inside) + the HR / QA app URLs.
 app.use('/api/connections', authMiddleware, readonlyGuard, connectionsRoutes);
+app.use('/api/hrms', authMiddleware, hrmsRoutes);   // GET /people: left / on leave, for the screens
 app.use('/api/external-modules', authMiddleware, externalModulesRoutes);
 app.use('/api/sale-configs', authMiddleware, readonlyGuard, saleConfigsRoutes);
 app.use('/api/callbacks',   authMiddleware, readonlyGuard, egressAudit, readonlyDataGuard, callbacksRoutes);

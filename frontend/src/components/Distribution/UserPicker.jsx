@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Search, Loader2, User, Check } from 'lucide-react';
 import client from '../../api/client';
+import useHrPeople from '../../hooks/useHrPeople';
+import HrBadge from '../Shared/HrBadge';
 
 // Reusable "pick any CRM user" list, backed by GET /distribution-batches/recipients.
 // Single (default): value = the selected user object (or null); onChange(user).
@@ -9,6 +11,8 @@ export default function UserPicker({ value, onChange, multiple = false, selected
   const [q, setQ] = useState('');
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(false);
+  // From the HR system (mig 371): numbers dealt to someone on leave sit unworked.
+  const hr = useHrPeople();
 
   const search = useCallback(async (term) => {
     setLoading(true);
@@ -35,7 +39,10 @@ export default function UserPicker({ value, onChange, multiple = false, selected
                   style={{ background: on ? 'var(--color-surface-hover)' : 'var(--color-surface)', border: `1px solid ${on ? 'var(--color-primary-600)' : 'var(--color-border)'}` }}>
                   <User size={14} style={{ color: 'var(--color-text-tertiary)' }} />
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold truncate" style={{ color: 'var(--color-text)' }}>{u.name}</div>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-sm font-semibold truncate" style={{ color: 'var(--color-text)' }}>{u.name}</span>
+                      <HrBadge person={hr.get(u.id)} showUpcoming />
+                    </div>
                     <div className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>{u.role || '—'}{u.company_name ? ` · ${u.company_name}` : ''}</div>
                   </div>
                   {on && <Check size={16} style={{ color: 'var(--color-primary-600)' }} />}

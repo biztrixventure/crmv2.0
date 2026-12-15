@@ -23,6 +23,13 @@
 //   POST   /api/connections/links/:id/test          no-op call to the HR system: connected / wrong key / no permission
 //   POST   /api/connections/links/run               push approved sales to every HR link now
 //
+// HR second step (mig 371) -- per-link switches, all OFF until switched on:
+//   PATCH  /api/connections/links/:id/hr            send_metrics, read_people, act_on_deactivation, webhook_secret
+//   POST   /api/connections/links/hr/figures/run    send every agent's figures now
+//   GET    /api/connections/links/hr/figures/preview  what a send would carry (reads only, sends nothing)
+//   POST   /api/connections/links/hr/people/run     pull roster + leave now
+//   GET    /api/connections/links/hr/flags          left in HR but still active in the CRM
+//
 // Superadmin only (same gate as routes/hrmsSync.js). Every change is written
 // to module_audit_log (module 'access') with secrets and hashes left out.
 // Before migration 348: catalog says ready:false, everything else 503s.
@@ -44,6 +51,10 @@ const {
   pushSalesToHrms, lastHrmsPush, testHrmsLink, envTargets, redactLink, keyLast4, normalizeHrmsUrl, targetKey,
   LINK_KIND, LINKS_MIGRATION, LINKS_NOT_READY,
 } = require('../utils/hrmsSync');
+const crypto = require('crypto');
+const { MIGRATION: HR_MIGRATION, isMissingColumn } = require('../utils/hrmsLinks');
+const { pushMetricsToHrms, previewMetrics, lastMetricsPush } = require('../utils/hrmsMetrics');
+const { pullPeopleFromHrms, leftButActive, lastPeoplePull } = require('../utils/hrmsPeople');
 
 const router = express.Router();
 
@@ -298,6 +309,93 @@ const auditView = (row) => {
   return r;
 };
 
+// -- HR second step (mig 371) ---------------------------------------------------
+const HR_COLS = 'id, send_metrics, read_people, act_on_deactivation, webhook_token, webhook_secret, metrics_run_at, metrics_result, people_run_at, people_result';
+const HR_NOT_READY = 'HR figures and people are not set up yet: run migration 371';
+
+/** The second-step state of a link as the screen may see it: never the signing secret. */
+function hrView(r) {
+  return {
+    send_metrics: !!r.send_metrics, read_people: !!r.read_people, act_on_deactivation: !!r.act_on_deactivation,
+    webhook_path: r.webhook_token ? `/hrms/hook/${r.webhook_token}` : null,
+    has_webhook_secret: !!(r.webhook_secret && String(r.webhook_secret).trim()),
+    metrics_run_at: r.metrics_run_at || null, metrics_result: r.metrics_result || null,
+    people_run_at: r.people_run_at || null, people_result: r.people_result || null,
+  };
+}
+
+function checkHr(error) {
+  if (!error) return;
+  if (isMissingTable(error) || isMissingColumn(error)) {
+    throw Object.assign(new Error(HR_NOT_READY), { notReady: true, notReadyMessage: HR_NOT_READY, migration: HR_MIGRATION });
+  }
+  throw new Error(error.message);
+}
+
+router.patch('/links/:id/hr', wrap(async (req, res) => {
+  if (!UUID.test(req.params.id)) throw bad('bad id');
+  const b = req.body || {};
+  const { data: before, error: e1 } = await supabaseAdmin.from('outgoing_links').select(HR_COLS)
+    .eq('id', req.params.id).eq('kind', LINK_KIND).maybeSingle();
+  checkHr(e1);
+  if (!before) return res.status(404).json({ error: 'Link not found' });
+  const patch = {};
+  for (const k of ['send_metrics', 'read_people', 'act_on_deactivation']) {
+    if (b[k] !== undefined) {
+      if (typeof b[k] !== 'boolean') throw bad(`${k} must be true or false`);
+      patch[k] = b[k];
+    }
+  }
+  if (b.webhook_secret !== undefined) {
+    const s = typeof b.webhook_secret === 'string' ? b.webhook_secret.trim() : '';
+    if (s && (s.length < 16 || s.length > 300 || /\s/.test(s))) throw bad('That does not look like a signing secret (whsec_...)');
+    patch.webhook_secret = s || null;
+  }
+  if (!Object.keys(patch).length) throw bad('nothing to change');
+  const after = { ...before, ...patch };
+  // the login switch acts on what the people pull finds: without the pull it would sit on stale rows
+  if (after.act_on_deactivation && !after.read_people) throw bad('Switch on "Read people and leave" first');
+  if (after.read_people && !before.webhook_token) patch.webhook_token = crypto.randomBytes(24).toString('base64url');
+  patch.updated_at = new Date().toISOString();
+  const { data, error } = await supabaseAdmin.from('outgoing_links').update(patch).eq('id', req.params.id).select(HR_COLS).single();
+  checkHr(error);
+  const changes = {};
+  for (const k of ['send_metrics', 'read_people', 'act_on_deactivation']) {
+    if (k in patch && before[k] !== data[k]) changes[k] = { old: before[k], new: data[k] };
+  }
+  if ('webhook_secret' in patch && before.webhook_secret !== data.webhook_secret) changes.webhook_secret = { old: '(hidden)', new: data.webhook_secret ? '(changed)' : '(removed)' };
+  if (Object.keys(changes).length) await audit(req, 'outgoing_links', data.id, 'UPDATE', changes);
+  res.json({ hr: hrView(data) });
+}));
+
+router.post('/links/hr/figures/run', wrap(async (req, res) => {
+  res.json(await pushMetricsToHrms());
+}));
+
+router.get('/links/hr/figures/preview', wrap(async (req, res) => {
+  res.json(await previewMetrics());
+}));
+
+router.post('/links/hr/people/run', wrap(async (req, res) => {
+  res.json(await pullPeopleFromHrms());
+}));
+
+router.get('/links/hr/flags', wrap(async (req, res) => {
+  const left = await leftButActive();
+  const ids = [...new Set(left.map((r) => r.user_id))];
+  const names = new Map();
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data } = await supabaseAdmin.from('user_profiles').select('user_id, first_name, last_name').in('user_id', ids.slice(i, i + 150));
+    for (const p of data || []) names.set(p.user_id, [p.first_name, p.last_name].filter(Boolean).join(' ').trim());
+  }
+  res.json({
+    left_but_active: left.map((r) => ({
+      user_id: r.user_id, crm_name: names.get(r.user_id) || null, crm_levels: r.crm_levels,
+      hr_name: r.name, sip_id: r.sip_id, left_at: r.left_at, department: r.department, designation: r.designation,
+    })),
+  });
+}));
+
 router.get('/links', wrap(async (req, res) => {
   const { data, error } = await supabaseAdmin.from('outgoing_links').select(LINK_COLS)
     .eq('kind', LINK_KIND).order('created_at', { ascending: true });
@@ -310,7 +408,22 @@ router.get('/links', wrap(async (req, res) => {
   const webKeys = new Map(rows.filter((r) => r.enabled).map((r) => [targetKey(r.url, r.api_key), r.name]));
   const status = lastHrmsPush();
   const last = status.last;
-  const web = rows.map(redactLink);
+  // HR second step (mig 371): its columns are read on their own, so before the
+  // migration the links still list exactly as they did and hr_ready is false.
+  const extra = new Map();
+  let hrReady = ready;
+  if (ready && rows.length) {
+    const { data: hx, error: hxErr } = await supabaseAdmin.from('outgoing_links').select(HR_COLS).eq('kind', LINK_KIND);
+    if (hxErr) {
+      if (!isMissingColumn(hxErr)) throw new Error(hxErr.message);
+      hrReady = false;
+    }
+    for (const r of hx || []) extra.set(r.id, hrView(r));
+  } else if (ready) {
+    const { error: hxErr } = await supabaseAdmin.from('outgoing_links').select('send_metrics').limit(1);
+    if (hxErr) hrReady = false;
+  }
+  const web = rows.map((r) => ({ ...redactLink(r), hr: extra.get(r.id) || null }));
   const env = envTargets().map((t) => {
     const sentAs = webKeys.get(targetKey(t.url, t.key)) || null;
     const run = last && last.links ? last.links.find((l) => l.slugs.includes(t.slug)) : null;
@@ -325,6 +438,8 @@ router.get('/links', wrap(async (req, res) => {
   });
   res.json({
     ready, migration: LINKS_MIGRATION,
+    hr_ready: hrReady, hr_migration: HR_MIGRATION,
+    figures: lastMetricsPush(), people: lastPeoplePull(),
     links: [...web, ...env],
     everyMinutes: status.everyMinutes, jobOn: status.jobOn, running: status.running,
     lastRun: last ? { at: last.at, ms: last.ms, window: last.window, approved: last.approved, sent: last.sent, noAgent: last.noAgent } : null,

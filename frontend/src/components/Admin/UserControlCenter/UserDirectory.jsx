@@ -14,6 +14,8 @@ import { Search, Users, Building2, X, Circle, ShieldCheck } from 'lucide-react';
 import client from '../../../api/client';
 import ChromeTabs from '../../UI/ChromeTabs';
 import { Loading, EmptyState, PillTabs, accent } from '../../UI/kit';
+import useHrPeople from '../../../hooks/useHrPeople';
+import HrBadge from '../../Shared/HrBadge';
 
 const LEVEL_COLOR = {
   superadmin: 'var(--color-primary)', readonly_admin: '#8b5cf6',
@@ -39,6 +41,7 @@ const nameOf = (u) => [u.first_name, u.last_name].filter(Boolean).join(' ') || u
 const ADMIN_KEY = '__admins';
 
 export default function UserDirectory({ onSelect }) {
+  const hr = useHrPeople();   // left / on leave, from the HR system (mig 371)
   const [companies, setCompanies]   = useState([]);
   const [activeCo, setActiveCo]     = useState(null);
   const [users, setUsers]           = useState([]);       // active company's users
@@ -175,6 +178,7 @@ export default function UserDirectory({ onSelect }) {
                       {inactive && <Circle size={7} fill="var(--color-error-500)" style={{ color: 'var(--color-error-500)' }} />}
                     </div>
                     <div className="text-[11px] truncate" style={{ color: 'var(--color-text-secondary)' }}>{u.email || (results ? u.company_name : activeCompany?.name) || '—'}</div>
+                    <HrBadge person={hr.get(uid)} showUpcoming className="mt-1" />
                     {u.has_profile === false && (
                       <div className="text-[11px] font-semibold" style={{ color: accent('warn').fg }}>
                         no profile row — renders as Unknown

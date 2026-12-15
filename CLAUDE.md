@@ -2320,3 +2320,40 @@ browser, before the column filters, so Export writes what is shown. A policy
 with no status yet has no such day and drops out. The tab counts come from the
 server and still count every policy (the note under the bar says so). Kept in
 `fmKeep.statusRange`. NOT clicked through in a browser.
+
+### HRMS second step: agent figures out, roster + leave in (mig 371, applied 2026-12-15)
+The hourly approved-sales push (`utils/hrmsSync.js`) is NOT changed and is the
+only thing HR pays from. Three extra per-link switches on `outgoing_links`, all
+OFF by default: `send_metrics`, `read_people`, `act_on_deactivation`. Guide:
+`docs/CONNECTIONS.md` section 5. UI: `components/Admin/Connections/HrSecondStep.jsx`.
+- **Figures** (`utils/hrmsMetrics.js`, hourly): per person, per day (35 days)
+  and per month (this + last), POST `/api/v1/connect/crm/metrics`. Metric names
+  are FIXED with the HRMS (`METRICS`); a new one must be agreed there first.
+  Days are **Asia/Karachi**, the sales push's rule, NOT the reports' US Eastern.
+- **The HRMS removes what a call's `window` covers and its items do not name.**
+  So every call holds ALL items of its own window + metric names: split by
+  metric name, and a metric over 1,000 items by runs of DAYS (`buildCalls`).
+  Never by people, and never send after a partial read.
+- `sales_cancelled` / `chargebacks` are one number per person (closer + fronter
+  sides summed, `asCloser` / `asFronter` in details): the HRMS key has no role.
+- One item per person: every profile dialer id, then dialer users seen on
+  their own transfers. No id at all = not sent, listed in `metrics_result`.
+- **People** (`utils/hrmsPeople.js`, every 30 min): roster + `/people` into
+  `hrms_people`, matched to a CRM user by dialer id. `GET /api/hrms/people`
+  feeds `hooks/useHrPeople.js` + `components/Shared/HrBadge.jsx` (User Control
+  Center, distribution `UserPicker`). Leave TYPE is never sent to the browser.
+- **A webhook is a nudge, never a fact**: `POST /api/hrms/hook/<token>`
+  (`routes/hrms.js`, public, raw-body HMAC, 5-minute tolerance, event id =
+  primary key of `hrms_events`) only triggers the same pull a few seconds later.
+- **Left in HR but active in the CRM is FLAGGED, not disabled** (operator's
+  decision). `act_on_deactivation` is built and off; its three guards
+  (`disableCandidates`): never superadmin / readonly_admin, never someone any
+  HR record still lists active, never more than 5 in one pull. It never
+  re-enables anyone.
+- Env-only links (`HRMS_URL` / `HRMS_API_KEYS`) have no switches: figures and
+  people need a link added on screen. Same url + key as env = sales still sent once.
+- QA scores are NOT relayed: the QA platform sends them to the HRMS itself.
+- Dry run 2026-12-15 (read-only): 4,790 figures, 131 people, 6 calls; 21 CRM
+  people with figures have no dialer id. Nothing has been sent: no link is
+  switched on. NOT clicked through in a browser; the HRMS answers (roster
+  shape, webhook delivery) are handled tolerantly but untested against the real thing.

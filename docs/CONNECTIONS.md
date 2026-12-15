@@ -480,6 +480,97 @@ not employees, or the error.
 
 ---
 
+## 5. HR second step: agent figures, roster and leave (migration 371)
+
+The approved-sales push in section 4 is unchanged. Each HR link gains three
+extra switches under Admin → System → Connections → Outgoing links. All three
+are **off** until a superadmin turns them on; with them off the CRM sends and
+reads nothing new.
+
+| Switch | Direction | How often | What it does |
+|---|---|---|---|
+| Send each agent's figures | CRM → HR | hourly | transfers, sales sold / approved / cancelled, callbacks, quota targets per person |
+| Read people and leave | HR → CRM | every 30 min | who is active, who left, department, designation, manager, leave |
+| Disable the CRM login when HR deactivates someone | acts in the CRM | with each read | off = the person is only listed for a human to act on |
+
+The HR API key on the link needs: `sales.write` (as before), `metrics.write`
+for figures, `employees.view` and `leave.view` for people.
+
+### Figures
+
+`POST {HR}/api/v1/connect/crm/metrics`, one item per person, per metric, per
+period. Days and months follow the sales push: Asia/Karachi.
+
+| Metric | Who | Counted on | details |
+|---|---|---|---|
+| `transfers` | fronter | day the transfer was made | `reachedCloser`, `converted` |
+| `sales_sold_closer`, `sales_sold_fronter` | closer, fronter | sale date | `stillActive`, `cancelled`, `postDated` |
+| `sales_approved_closer`, `sales_approved_fronter` | closer, fronter | sale date | none (display only) |
+| `sales_cancelled` | closer and fronter | cancellation date | `asCloser`, `asFronter`, `fromEarlierMonths`, `byReason` |
+| `sales_in_review` | closer | sale date | `returned` |
+| `chargebacks` | closer and fronter | chargeback date | `asCloser`, `asFronter` |
+| `callbacks` | owner | day the callback was set | one count per status |
+| `quota_target` | person | month only | `metric`, `targets[]` |
+
+- Periods: a `YYYY-MM-DD` row for each of the last 35 days, and a `YYYY-MM` row
+  for this month and last month. Every run resends the whole window.
+- No money. Incentives are paid only from the approved-sales push.
+- A post-dated sale is never counted as a sale; it shows as `postDated`.
+- An unconfirmed dialer card is not a transfer.
+- A person is named by every dialer id on their CRM profile. Someone with no
+  dialer id cannot be sent; the link shows their names so the id can be added.
+- Dialer users the HR company does not know come back as "not known to HR"
+  and are listed on the link. People of another HR company are expected there.
+- **Preview (sends nothing)** shows the counts and a sample call.
+
+### People and leave
+
+The CRM keeps a copy of the HR roster in `hrms_people` and matches each person
+to a CRM user by dialer id. From it:
+
+- **On leave / Left in HR** badges beside a person in User Control Center and
+  in the number-distribution recipient picker (managers and above only).
+- **Left in HR, still active in the CRM**: a list under Outgoing links.
+  Nothing is disabled unless the third switch is on.
+
+The third switch, when on, switches off the person's CRM access and blocks
+their sign-in. It never touches a superadmin or a readonly admin, never
+someone another HR record still lists as active, and disables nobody if more
+than 5 people would be disabled in one read. It never switches anyone back on.
+
+### Instant updates (optional)
+
+Without a webhook a change in HR arrives within 30 minutes. For seconds:
+
+1. Switch on "Read people and leave". The link now shows a webhook address
+   (`/api/hrms/hook/<token>`).
+2. In HR → Settings → Integrations → Webhooks, add that address with the
+   events `employee.*`, `leave_application.approved`,
+   `leave_application.cancelled`.
+3. Paste the signing secret HR shows into the link and save.
+
+The CRM checks `X-HRMS-Signature` (HMAC-SHA256 of `<X-HRMS-Timestamp>.<raw
+body>`), refuses a timestamp more than 5 minutes off, skips an event id it has
+already seen, and then simply reads the roster again. It never takes a fact
+from the event itself.
+
+### Server settings
+
+`HRMS_METRICS_MINUTES` (default 60) and `HRMS_PEOPLE_MINUTES` (default 30);
+`0` turns that job off. Links set only by `HRMS_URL` / `HRMS_API_KEYS` send
+sales as before; the new switches exist on screen links only.
+
+### API (superadmin)
+
+```
+PATCH /api/connections/links/:id/hr          send_metrics, read_people, act_on_deactivation, webhook_secret
+POST  /api/connections/links/hr/figures/run  send figures now
+GET   /api/connections/links/hr/figures/preview
+POST  /api/connections/links/hr/people/run   read the roster now
+GET   /api/connections/links/hr/flags        left in HR, still active in the CRM
+GET   /api/hrms/people                       the badges (any manager; own company)
+```
+
 ## The two switches
 
 There are two feature flags, both OFF by default. Set them per company under

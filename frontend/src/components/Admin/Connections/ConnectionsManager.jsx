@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { Button, Alert } from '../../UI';
 import client from '../../../api/client';
 import { Loading, SectionHeader, PillTabs, Panel, EmptyState, TableScroll, Toggle, CheckRow } from '../../UI/kit';
+import { HrLinkPanel, HrFlagsPanel } from './HrSecondStep';
 
 // ============================================================================
 // ConnectionsManager -- let any other app connect to the CRM (migration 348).
@@ -777,8 +778,10 @@ const OutgoingTab = () => {
               {editing === l.id && (
                 <LinkEditor link={l} onSaved={() => { setEditing(null); reload(); }} onCancel={() => setEditing(null)} />
               )}
+              <HrLinkPanel link={l} ready={data?.hr_ready !== false} migration={data?.hr_migration} onChanged={reload} />
             </Panel>
           ))}
+          {web.some(l => l.hr?.read_people) && <HrFlagsPanel />}
           {env.map(l => (
             <Panel key={l.id} className="p-4 space-y-1" style={{ opacity: 0.9 }}>
               <div className="flex items-center gap-2 flex-wrap">
