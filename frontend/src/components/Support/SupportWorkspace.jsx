@@ -39,7 +39,6 @@ import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import PolicyScreen from './PolicyScreen';
 import FirstMonthly from './FirstMonthly';
-import Delinquent from './Delinquent';
 import TaggedClosers from './TaggedClosers';
 import WorkLog from './WorkLog';
 import SupportColorStyle from './supportColors';
@@ -55,7 +54,6 @@ const VIEWS = [
   { key: 'cancelled', label: 'Cancelled',   kind: 'policies' },
   { key: 'active',    label: 'Active',      kind: 'policies' },
   { key: 'first_monthly', label: 'First Monthly', kind: 'fm' },
-  { key: 'delinquent', label: 'Delinquent', kind: 'del' },
   { key: 'mine',      label: 'In Progress', kind: 'cases' },
   { key: 'followups', label: 'Follow-ups',  kind: 'cases' },
   { key: 'saved',     label: 'Saved',       kind: 'cases' },
@@ -296,8 +294,6 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
         />
       ) : kind === 'fm' ? (
         <FirstMonthly me={me} canWork={me.can_work} keep={fmKeep.current} onOpenSale={(id) => setOpenSale(id)} />
-      ) : kind === 'del' ? (
-        <Delinquent me={me} canWork={me.can_work} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'tags' ? (
         <TaggedClosers keep={tagKeep.current} everyone={embedded} onOpenSale={(id) => setOpenSale(id)} />
       ) : kind === 'log' ? (

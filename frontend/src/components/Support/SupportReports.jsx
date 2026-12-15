@@ -26,7 +26,6 @@ import client from '../../api/client';
 import { logClientExport } from '../../utils/exportSpec';
 import PolicyScreen from './PolicyScreen';
 import FirstMonthly from './FirstMonthly';
-import Delinquent from './Delinquent';
 import ReportFiles from './ReportFiles';
 import ClientPolicies from './ClientPolicies';
 import WorkLog from './WorkLog';
@@ -53,7 +52,6 @@ const TABS = [
   ['lost', 'Not Saved'],
   ['tagged', 'Tagged Closers'],
   ['first_monthly', 'First Monthly'],
-  ['delinquent', 'Delinquent'],
   ['files', 'Report Files'],
   ['agents', 'Agents & Clients'],
 ];
@@ -365,7 +363,6 @@ export default function SupportReports() {
 
           {tab === 'worklog' && <WorkLog everyone keep={logKeep.current} onOpenSale={setOpenSale} onExport={exportCsv} />}
 
-          {tab === 'delinquent' && <Delinquent me={me} onOpenSale={setOpenSale} onExport={exportCsv} />}
 
           {tab === 'setup' && me.can_setup && (
             <FollowUpSetup me={me}

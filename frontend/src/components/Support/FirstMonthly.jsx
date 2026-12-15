@@ -51,15 +51,17 @@ import { PickTh, useClientSort, useColumnFilters } from './sxSort';
 import ChartsButton from './SxCharts';
 import { day, dateTime, dayOfStamp, saleStatus, errText } from './supportFormat';
 import { fmTone } from './fmTone';
+import Delinquent from './Delinquent';
 
 const VIEWS = [['due', 'Due today'], ['approved', 'Approved'], ['declined', 'Declined'], ['other', 'Other'], ['all', 'All']];
 const EMPTY = {
   due: 'Nothing is due today. Open "All" to see every policy in the list.',
   approved: 'No first monthly here is approved yet.',
   declined: 'No first monthly here is declined.',
-  other: 'No first monthly here has another status (cancelled, other).',
+  other: 'No first monthly here has the status "Other".',
   all: 'No policies in this date range.',
 };
+const DELINQUENT = 'delinquent';
 const LIVE_TYPES = ['support_first_monthly_due'];
 const NO_ROWS = [];
 
@@ -86,9 +88,32 @@ const etDay = (v) => {
   return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : '';
 };
 
-export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport, keep }) {
+// Delinquent is a view of First Monthly (it IS the declined first monthlies of
+// cancelled policies), so it sits in the same strip instead of being a tab of
+// its own. It keeps its own component and its own endpoint; this wrapper only
+// decides which of the two is on screen, and holds the tab so both can show it.
+export default function FirstMonthly(props) {
+  const { keep } = props;
+  const [view, setView] = useState((keep && keep.view) || 'due');
+  if (keep) keep.view = view;
+  if (view !== DELINQUENT) return <FirstMonthlyList {...props} view={view} setView={setView} />;
+  return (
+    <>
+      <div className="sx-searchbar">
+        {VIEWS.map(([k, label]) => (
+          <button key={k} type="button" className="sx-btn" aria-pressed={false} onClick={() => setView(k)}>
+            {k === 'due' && <PhoneCall size={14} />} {label}
+          </button>
+        ))}
+        <button type="button" className="sx-btn sx-btn-go" aria-pressed>Delinquent</button>
+      </div>
+      <Delinquent me={props.me} canWork={props.canWork} onOpenSale={props.onOpenSale} onExport={props.onExport} />
+    </>
+  );
+}
+
+function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, view, setView }) {
   const kept = keep || {};
-  const [view, setView] = useState(kept.view || 'due');
   const [range, setRange] = useState(kept.range || { from: '', to: '' });   // '' = no policy-date filter
   // The day the 1st Monthly Status was last changed. Filters the loaded tab.
   const [statusRange, setStatusRange] = useState(kept.statusRange || { from: '', to: '' });
@@ -215,6 +240,8 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
             {k === 'due' && <PhoneCall size={14} />} {label}{data?.counts ? ` (${data.counts[k]})` : ''}
           </button>
         ))}
+        <button type="button" className="sx-btn" aria-pressed={false} onClick={() => setView(DELINQUENT)}
+          title="Policy cancelled and first monthly payment not received">Delinquent</button>
         <SxDateRange value={range} onChange={setRange} label="Policy date" emptyLabel="All dates" />
         <SxDateRange value={statusRange} onChange={setStatusRange} label="Status date" emptyLabel="All dates" />
         <label htmlFor="fm-search">Search:</label>
@@ -238,7 +265,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
           {' '}Follow-ups: {followUps.map((f) => f.when).join(', ') || 'none'}. If the customer agrees, the later calls show N/A. An N/A box can still be clicked and set.
           {canWork ? ' Click a box to log or change it.' : ''}
           {' '}A declined status on an active policy is on Declined: call them. If the policy is cancelled it is not on Due today or
-          Declined; it moves to the Delinquent tab. The date under a 1st Monthly Status is the day it was last changed.
+          Declined; it moves to Delinquent (the button beside All). The date under a 1st Monthly Status is the day it was last changed.
           {' '}<b>(file)</b> = from the uploaded payment report.
           {' '}Click any column name to filter or sort by it. <b>Follow-up calls</b> = calls you made to the customer.
         </div>

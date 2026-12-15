@@ -110,9 +110,17 @@ const PAID_KEYS = ['approved', 'authorized'];
 // Says nothing about the charge either way.
 const NEUTRAL_KEYS = ['refund_request', 'other', 'file_closed', 'rescheduled', 'cancelled', 'no_response'];
 // Which First Monthly tab a status belongs in: approved | declined | other.
-// null = no status yet. A declined one is also what puts a policy on the
-// Delinquent tab without waiting for the client's report.
-const finalGroup = (key) => (!key ? null : PAID_KEYS.includes(key) ? 'approved' : NEUTRAL_KEYS.includes(key) ? 'other' : 'declined');
+// null = no tab of its own (no status yet, or a neutral status that is not
+// literally "Other"): such a policy is on All only. A declined one is also
+// what puts a policy on the Delinquent tab without waiting for the client's
+// report.
+// THE "OTHER" TAB IS THE STATUS "OTHER" AND NOTHING ELSE (2026-12-16). It used
+// to collect every neutral status -- "Cancelled" (key refund_request) and the
+// four retired ones -- so the tab named Other listed statuses that were not.
+const finalGroup = (key) => (!key ? null
+  : PAID_KEYS.includes(key) ? 'approved'
+    : key === 'other' ? 'other'
+      : NEUTRAL_KEYS.includes(key) ? null : 'declined');
 const DECLINED_KEYS = [...FINAL_STATUSES.map(s => s.key), 'insufficient', 'declined'].filter(k => finalGroup(k) === 'declined');
 const labelOf = (step, key) =>
   ((step === 'final' ? FINAL_STATUSES : FU_RESULTS).find(r => r.key === key) || {}).label

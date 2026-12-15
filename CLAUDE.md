@@ -2414,3 +2414,19 @@ No migration.
   `POST /support/first-monthly/:saleId/steps` never refused it. `stepStates`
   is unchanged: an N/A box with no result still shows N/A.
 - NOT clicked through in a browser.
+
+### Delinquent lives inside First Monthly; "Other" is only the status Other (2026-12-16)
+No migration.
+- **Delinquent is no longer a tab of its own** (agent desk and Support
+  Reports). It is a button in the First Monthly strip, after All. The default
+  export of `FirstMonthly.jsx` is now a small wrapper holding the tab: it
+  renders `FirstMonthlyList` (the old component, `view` / `setView` as props)
+  or `Delinquent.jsx`, unchanged, under the same strip. `fmKeep.view` may be
+  `'delinquent'`, so the desk returns to it after a policy is opened.
+  `GET /support/delinquent` and the rule (cancelled + declined) are untouched.
+- **The Other tab lists the status "Other" and nothing else.** `finalGroup()`
+  in `utils/firstMonthly.js` answered `'other'` for every `NEUTRAL_KEYS` entry,
+  so "Cancelled" (key `refund_request`) and the four retired statuses sat on a
+  tab named Other. They now have NO tab of their own (`null`): they are on All
+  (and on Due today while a step is due). `DECLINED_KEYS` is unaffected.
+- NOT clicked through in a browser.
