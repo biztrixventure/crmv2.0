@@ -9,7 +9,13 @@
 //
 // ONE PULL, per link:
 //   GET /api/v1/connect/vicidial/roster?status=all   everyone + their dialer users
-//   GET /api/v1/connect/vicidial/people?ids=...      active / left / manager / leave
+//       { data: [{ sipId, name, status: active|pending|inactive, department,
+//                  designation, managerSipId, accounts: [{ externalId, context }] }] }
+//   GET /api/v1/connect/vicidial/people?ids=...&context=   left / manager / leave
+//       { data: [{ externalId, context, found, employee: { sipId, active, leftAt,
+//                  manager: { sipId, name }, onLeaveToday, leaveToday: { until },
+//                  upcomingLeave: [{ from, to, status }] } }] }
+//       The person is NESTED under "employee"; one entry per id asked.
 // then each person is matched to the CRM user who holds one of their dialer
 // ids (user_profiles.vicidial_agent_ids), the rows are upserted, and anyone
 // the roster no longer lists is dropped from the cache.
@@ -35,8 +41,8 @@ const { linksWith, saveOutcome, call, callOk, isMissingColumn } = require('./hrm
 const { isMissingTable } = require('./integrations');
 
 const ROSTER_PATH = '/api/v1/connect/vicidial/roster?status=all';
-const PEOPLE_PATH = '/api/v1/connect/vicidial/people?ids=';
 const IDS_PER_CALL = 200;          // HRMS allows 500; this keeps the URL short
+const PEOPLE_QUERY = '/api/v1/connect/vicidial/people';
 const MAX_AUTO_DISABLE = 5;
 const PROTECTED_LEVELS = new Set(['superadmin', 'readonly_admin']);
 const PAGE = 1000;
@@ -65,12 +71,42 @@ const sipOf = (p) => upper(p && (p.sipId ?? p.sip_id ?? p.externalId ?? p.extern
 
 /** HR's word for "works here": an explicit flag first, then the status text. */
 function activeOf(p) {
-  if (typeof p.active === 'boolean') return p.active;
   const s = String(p.status || '').toLowerCase();
-  if (!s) return null;
+  // "pending" = hired, not started: not working yet, but NOT someone who left
+  if (s === 'pending') return null;
+  if (typeof p.active === 'boolean') return p.active;
   if (s === 'active') return true;
-  if (['left', 'inactive', 'deactivated', 'terminated', 'resigned'].includes(s)) return false;
+  if (s === 'inactive') return false;
   return null;
+}
+
+/**
+ * Pure. The /people answer -> Map(upper id -> employee). Entries the HRMS did
+ * not find are left out. Each employee is filed under the id that was asked
+ * AND under their own SIP id, so the roster row finds them either way.
+ */
+function employeesOf(json) {
+  const out = new Map();
+  for (const e of listOf(json)) {
+    if (!e || e.found === false) continue;
+    const emp = e.employee && typeof e.employee === 'object' ? e.employee : null;
+    if (!emp) continue;
+    for (const id of [upper(e.externalId), upper(emp.sipId)]) if (id) out.set(id, emp);
+  }
+  return out;
+}
+
+/**
+ * Pure. Which dialer user to ask /people about, and under which context: the
+ * account that IS the SIP id, else the person's first account. The context is
+ * read from the roster, never guessed ("" for most).
+ */
+function askFor(r) {
+  const sip = sipOf(r);
+  if (!sip) return null;
+  const accounts = (Array.isArray(r.accounts) ? r.accounts : []).filter((a) => a && typeof a === 'object' && a.externalId != null);
+  const a = accounts.find((x) => upper(x.externalId) === sip) || accounts[0];
+  return a ? { id: String(a.externalId).trim(), context: String(a.context || '') } : { id: sip, context: '' };
 }
 
 /**
@@ -98,7 +134,11 @@ function personRow(r, extra) {
     on_leave_today: p.onLeaveToday === true,
     leave_until: p.onLeaveToday === true && leave ? text(leave.until) : null,
     leave_today: p.onLeaveToday === true ? leave : null,
-    upcoming_leave: Array.isArray(p.upcomingLeave) ? p.upcomingLeave.slice(0, 20) : null,
+    // the HRMS lists approved AND pending requests: only an approved one is leave
+    upcoming_leave: Array.isArray(p.upcomingLeave)
+      ? p.upcomingLeave.filter((l) => l && String(l.status || '').toLowerCase() === 'approved')
+        .map((l) => ({ from: l.from || null, to: l.to || null, days: l.days ?? null, type: l.type || null })).slice(0, 20)
+      : null,
   };
 }
 
@@ -249,17 +289,31 @@ async function pullLink(link, owner) {
 
   // active / manager / leave. A key without leave.view still answers; a key
   // that may not call it at all leaves the roster's own fields in place.
+  // One run of calls per CONTEXT, exactly as the roster states it.
+  const byContext = new Map();
+  for (const r of roster) {
+    const ask = askFor(r);
+    if (!ask) continue;
+    if (!byContext.has(ask.context)) byContext.set(ask.context, []);
+    byContext.get(ask.context).push(ask.id);
+  }
+  const contexts = [...byContext.keys()].filter((c) => c !== '');
   const extra = new Map();
   let peopleNote = null;
-  for (let i = 0; i < sips.length; i += IDS_PER_CALL) {
-    const r = await call(link, 'GET', PEOPLE_PATH + sips.slice(i, i + IDS_PER_CALL).map(encodeURIComponent).join(','), null, 60_000);
-    if (!r.ok) { peopleNote = 'HTTP ' + r.status + ' on the people read: leave is not known'; break; }
-    for (const p of listOf(r.json)) { const s = sipOf(p); if (s) extra.set(s, p); }
+  outer:
+  for (const [context, ids] of byContext) {
+    for (let i = 0; i < ids.length; i += IDS_PER_CALL) {
+      const q = PEOPLE_QUERY + '?ids=' + ids.slice(i, i + IDS_PER_CALL).map(encodeURIComponent).join(',') + '&context=' + encodeURIComponent(context);
+      const r = await call(link, 'GET', q, null, 60_000);
+      if (!r.ok) { peopleNote = 'HTTP ' + r.status + ' on the people read: who left and who is on leave is not known'; break outer; }
+      for (const [id, emp] of employeesOf(r.json)) extra.set(id, emp);
+    }
   }
 
   const rows = [];
   for (const r of roster) {
-    const row = personRow(r, extra.get(sipOf(r)));
+    const ask = askFor(r);
+    const row = personRow(r, extra.get(sipOf(r)) || (ask && extra.get(upper(ask.id))));
     if (!row) continue;
     rows.push({ ...row, link_id: link.id, user_id: matchUser(row, owner), seen_at: started, updated_at: started });
   }
@@ -283,6 +337,12 @@ async function pullLink(link, owner) {
     notInCrm: rows.filter((r) => !r.user_id && r.active !== false).length,
   };
   if (peopleNote) result.note = peopleNote;
+  // The figures job sends every dialer id with context "". A non-empty context
+  // would need its own calls there: reported, never guessed.
+  if (contexts.length) {
+    result.contexts = contexts.slice(0, 20);
+    logger.warn('HRMS', `${link.name}: the roster holds dialer accounts with a context (${contexts.slice(0, 5).join(', ')}); figures are sent with context "" only`);
+  }
   if (link.act_on_deactivation) Object.assign(result, { autoDisable: await autoDisable(link, rows) });
   return result;
 }
@@ -380,5 +440,5 @@ function lastPeoplePull() {
 module.exports = {
   pullPeopleFromHrms, nudgePull, peopleStatus, leftButActive, lastPeoplePull, hrmsPeopleConfig: config,
   // pure, for the tests
-  listOf, personRow, ownerMap, matchUser, disableCandidates, activeOf, MAX_AUTO_DISABLE,
+  listOf, personRow, ownerMap, matchUser, disableCandidates, activeOf, employeesOf, askFor, MAX_AUTO_DISABLE,
 };

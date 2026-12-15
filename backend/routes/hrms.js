@@ -35,15 +35,10 @@ const { nudgePull, peopleStatus } = require('../utils/hrmsPeople');
 
 const TOLERANCE_MS = 5 * 60 * 1000;
 
-/** X-HRMS-Timestamp as milliseconds: unix seconds, unix ms or an ISO time. */
+/** X-HRMS-Timestamp as milliseconds. The HRMS sends unix SECONDS as digits; anything else is refused. */
 function timestampMs(v) {
   const s = String(v == null ? '' : v).trim();
-  if (!s) return NaN;
-  if (/^\d+(\.\d+)?$/.test(s)) {
-    const n = Number(s);
-    return n < 1e12 ? n * 1000 : n;
-  }
-  return Date.parse(s);
+  return /^\d{9,11}$/.test(s) ? Number(s) * 1000 : NaN;
 }
 
 /**

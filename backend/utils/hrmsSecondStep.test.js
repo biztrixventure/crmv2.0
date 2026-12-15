@@ -161,24 +161,52 @@ describe('people: reading the roster', () => {
   });
 
   test('a roster entry and its people entry become one row', () => {
-    const row = P.personRow(
-      { sipId: 'wti1069', name: 'A Person', status: 'active', department: 'Sales', designation: 'Fronter', managerSipId: 'wti1000',
-        accounts: [{ externalId: 'wti1069', context: '' }, { externalId: '5004', context: '' }] },
-      { sipId: 'WTI1069', active: true, manager: { name: 'The Lead', sipId: 'WTI1000' }, onLeaveToday: true,
-        leaveToday: { type: 'sick', until: '2026-12-17' }, upcomingLeave: [{ from: '2026-12-24', to: '2026-12-26' }] },
-    );
+    const roster = { sipId: 'wti1069', name: 'A Person', status: 'active', department: 'Sales', designation: 'Fronter', managerSipId: 'wti1000',
+      accounts: [{ externalId: 'wti1069', context: '' }, { externalId: '5004', context: '' }] };
+    // the HRMS answer as it really is: wrapped in data, the person nested under employee
+    const people = P.employeesOf({ system: 'vicidial', missing: [], data: [
+      { externalId: 'wti1069', context: '', found: true, employee: {
+        sipId: 'WTI1069', status: 'active', active: true, leftAt: null,
+        manager: { sipId: 'WTI1000', name: 'The Lead', accounts: ['WTI1000'] }, onLeaveToday: true,
+        leaveToday: { type: 'sick', until: '2026-12-17' },
+        upcomingLeave: [
+          { from: '2026-12-24', to: '2026-12-26', days: 3, type: 'annual', status: 'approved' },
+          { from: '2027-01-05', to: '2027-01-06', days: 2, type: 'annual', status: 'pending' },
+        ] } },
+      { externalId: 'nobody', context: '', found: false },
+    ] });
+    expect(people.has('NOBODY')).toBe(false);
+    const row = P.personRow(roster, people.get('WTI1069'));
     expect(row).toMatchObject({
       sip_id: 'WTI1069', name: 'A Person', active: true, department: 'Sales', designation: 'Fronter',
       manager_sip_id: 'WTI1000', manager_name: 'The Lead', accounts: ['WTI1069', '5004'],
       on_leave_today: true, leave_until: '2026-12-17',
     });
-    expect(row.upcoming_leave).toHaveLength(1);
+    // a request HR has not approved yet is not leave
+    expect(row.upcoming_leave).toEqual([{ from: '2026-12-24', to: '2026-12-26', days: 3, type: 'annual' }]);
+  });
+
+  test('the roster is read from "data"; the person to ask about carries the roster\'s own context', () => {
+    const json = { system: 'vicidial', linked: 2, data: [
+      { sipId: 'WTI1', status: 'active', accounts: [{ externalId: '5004', context: 'box2' }, { externalId: 'wti1', context: '' }] },
+      { sipId: 'WTI2', status: 'inactive', accounts: [{ externalId: '7001', context: 'box2' }] },
+      { sipId: 'WTI3', status: 'pending', accounts: [] },
+    ] };
+    const list = P.listOf(json);
+    expect(list).toHaveLength(3);
+    expect(P.askFor(list[0])).toEqual({ id: 'wti1', context: '' });        // the account that IS the SIP id
+    expect(P.askFor(list[1])).toEqual({ id: '7001', context: 'box2' });    // else the first account, with ITS context
+    expect(P.askFor(list[2])).toEqual({ id: 'WTI3', context: '' });
+    expect(list.map((r) => P.personRow(r).active)).toEqual([true, false, null]);
   });
 
   test('without a people entry the status text decides, and an unknown word decides nothing', () => {
-    expect(P.personRow({ sipId: 'a', status: 'left' }).active).toBe(false);
+    expect(P.personRow({ sipId: 'a', status: 'inactive' }).active).toBe(false);
     expect(P.personRow({ sipId: 'a', status: 'Active' }).active).toBe(true);
-    expect(P.personRow({ sipId: 'a', status: 'probation' }).active).toBeNull();
+    // pending = hired, not started: never flagged as someone who left, whatever the flag says
+    expect(P.personRow({ sipId: 'a', status: 'pending' }).active).toBeNull();
+    expect(P.personRow({ sipId: 'a', status: 'pending' }, { status: 'pending', active: false }).active).toBeNull();
+    expect(P.personRow({ sipId: 'a', status: 'something new' }).active).toBeNull();
     expect(P.personRow({ sipId: 'a' }).on_leave_today).toBe(false);
     expect(P.personRow({ name: 'no id' })).toBeNull();
   });
@@ -219,9 +247,11 @@ describe('webhook: the signature', () => {
   const now = Date.parse('2026-12-15T10:00:00Z');
   const sign = (ts, body = rawBody, key = secret) => 'sha256=' + crypto.createHmac('sha256', key).update(ts + '.' + body).digest('hex');
 
-  test('a correct signature passes, in seconds, milliseconds or ISO', () => {
-    for (const ts of [String(now / 1000), String(now), '2026-12-15T10:00:00Z']) {
-      expect(verifyHrmsSignature({ secret, timestamp: ts, signature: sign(ts), rawBody, now })).toEqual({ ok: true });
+  test('a correct signature passes; the timestamp is unix seconds and nothing else', () => {
+    const ts = String(now / 1000);
+    expect(verifyHrmsSignature({ secret, timestamp: ts, signature: sign(ts), rawBody, now })).toEqual({ ok: true });
+    for (const other of [String(now), '2026-12-15T10:00:00Z']) {
+      expect(verifyHrmsSignature({ secret, timestamp: other, signature: sign(other), rawBody, now }).ok).toBe(false);
     }
   });
 
@@ -243,8 +273,8 @@ describe('webhook: the signature', () => {
   });
 
   test('timestamps are read as the HRMS may write them', () => {
-    expect(timestampMs('1765792800')).toBe(1765792800000);
-    expect(timestampMs('1765792800000')).toBe(1765792800000);
+    expect(timestampMs('1793930000')).toBe(1793930000000);
+    expect(Number.isNaN(timestampMs('1793930000000'))).toBe(true);
     expect(Number.isNaN(timestampMs('soon'))).toBe(true);
   });
 });

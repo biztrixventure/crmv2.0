@@ -2342,6 +2342,15 @@ OFF by default: `send_metrics`, `read_people`, `act_on_deactivation`. Guide:
   `hrms_people`, matched to a CRM user by dialer id. `GET /api/hrms/people`
   feeds `hooks/useHrPeople.js` + `components/Shared/HrBadge.jsx` (User Control
   Center, distribution `UserPicker`). Leave TYPE is never sent to the browser.
+- **The HRMS answer shapes** (confirmed by the HRMS side 2026-12-15): roster =
+  `{ data: [...] }` with `status` active / pending / inactive and NO leave or
+  left fields; people = `{ data: [{ externalId, found, employee: {...} }] }`, the
+  person NESTED under `employee`. `pending` is hired-not-started: never "left".
+  `upcomingLeave` holds pending requests too; only `status: approved` is kept.
+  Each account has a `context` ("" for most): the people read asks per context
+  as the roster states it; figures are sent with "" only and a non-empty one is
+  reported in `people_result.contexts`, never guessed.
+  `X-HRMS-Timestamp` is unix seconds; anything else is refused.
 - **A webhook is a nudge, never a fact**: `POST /api/hrms/hook/<token>`
   (`routes/hrms.js`, public, raw-body HMAC, 5-minute tolerance, event id =
   primary key of `hrms_events`) only triggers the same pull a few seconds later.
