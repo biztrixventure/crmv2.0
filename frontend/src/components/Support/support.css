@@ -271,3 +271,22 @@ label.sx-pop-item { cursor: pointer; }
 .sx-chart-bar.other { background: #8a97a6; }
 .sx-chart-num { min-width: 78px; text-align: right; font-variant-numeric: tabular-nums; color: var(--sx-ink); font-weight: 600; }
 .sx-chart-num i { font-style: normal; font-weight: 400; color: var(--sx-ink-soft); margin-left: 6px; }
+
+/* -- Charts: Bars / Pie / Graph switch -------------------------------------- */
+.sx-chart-modes { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sx-chart-modes .sx-btn.on { background: var(--sx-sel); border-color: #1f4f91; font-weight: 700; }
+.sx-pie { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sx-pie svg { flex: 0 0 auto; }
+.sx-pie-key { flex: 1 1 150px; min-width: 0; display: grid; gap: 4px; font-size: 12px; }
+.sx-pie-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 7px; }
+.sx-pie-row:hover { background: #eef4fb; }
+.sx-pie-dot { width: 12px; height: 12px; border-radius: 3px; }
+.sx-line { display: block; width: 100%; height: auto; }
+.sx-cols { display: flex; align-items: stretch; gap: 2px; height: 200px; }
+.sx-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; font-size: 11px; }
+.sx-col:hover { background: #eef4fb; }
+.sx-col-num { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--sx-ink); line-height: 16px; }
+.sx-col-track { flex: 1 1 auto; width: 100%; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--sx-line); }
+.sx-col-bar { display: block; width: min(70%, 24px); background: #2f6fb5; border-radius: 4px 4px 0 0; }
+.sx-col-bar.other { background: #8a97a6; }
+.sx-col-label { width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sx-ink-soft); padding-top: 3px; }

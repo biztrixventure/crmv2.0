@@ -2398,3 +2398,19 @@ opens: width `min(384, viewport - 16)`, shifted right by what would be cut
 off, height capped to the room under the bell; re-measured on resize / rotate.
 Measured, not `position: fixed`: a header with a backdrop blur becomes the box
 that "fixed" is fixed to. NOT checked on a real phone.
+
+### Support charts: Bars / Pie / Graph; an N/A box can be set (2026-12-16)
+No migration.
+- `SxCharts.jsx` has one switch for the whole dialog. **Pie**: at most 6 slices
+  + grey "Other", fixed colour order `PIE` (validated for colour-blind
+  separation with the dataviz validator; every slice is also named in the list
+  beside it with count + share). **Graph**: a column of days is a LINE over
+  time, anything else upright columns -- a line is drawn only where the order
+  means something. Bars stays the default.
+- **First Monthly: an N/A box is clickable for an agent.** `editable` was
+  `canWork && state !== 'na'`, so a follow-up after "agreed", and every box
+  (the 1st Monthly Status included) of a CANCELLED policy, could not be set
+  from the list. N/A means "nothing is due", not "nothing may be recorded";
+  `POST /support/first-monthly/:saleId/steps` never refused it. `stepStates`
+  is unchanged: an N/A box with no result still shows N/A.
+- NOT clicked through in a browser.

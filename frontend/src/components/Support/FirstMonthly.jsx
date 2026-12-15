@@ -235,7 +235,7 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
           {filtered
             ? 'Showing policies sold in the dates you picked.'
             : 'All dates: every first-monthly policy. Due today is first monthlies from a week ago to a week ahead.'}
-          {' '}Follow-ups: {followUps.map((f) => f.when).join(', ') || 'none'}. If the customer agrees, the later calls show N/A.
+          {' '}Follow-ups: {followUps.map((f) => f.when).join(', ') || 'none'}. If the customer agrees, the later calls show N/A. An N/A box can still be clicked and set.
           {canWork ? ' Click a box to log or change it.' : ''}
           {' '}A declined status on an active policy is on Declined: call them. If the policy is cancelled it is not on Due today or
           Declined; it moves to the Delinquent tab. The date under a 1st Monthly Status is the day it was last changed.
@@ -300,9 +300,11 @@ export default function FirstMonthly({ me, canWork = false, onOpenSale, onExport
                       const tip = s.state === 'done'
                         ? [fromFile ? 'From the uploaded report' : s.agent_name, dateTime(s.done_at), s.note].filter(Boolean).join(' - ')
                         : (s.due ? `${stepLabel(k)}: ${day(s.due)}` : '');
-                      // A cancelled policy has nothing to log; everything else can be
-                      // logged or corrected by an agent at any time.
-                      const editable = canWork && s.state !== 'na';
+                      // Every box can be logged or corrected by an agent at any time --
+                      // an N/A one too. N/A only means "nothing is DUE here" (the
+                      // customer already agreed, or the policy is cancelled); the agent
+                      // may still have a result to record, and the server never refused it.
+                      const editable = canWork;
                       return (
                         <td key={k} className={`fm-cell fm-${s.state} ${k === 'final' && s.state === 'done' ? fmTone(s.result) : ''}`} title={tip}>
                           {editable
