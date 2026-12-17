@@ -747,6 +747,8 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
       can_monthly_date: access.canWork && !CANCELLED.includes(sale.status),
       // The 1st Monthly Status may be set on ANY policy, active or cancelled.
       can_fm_status: access.canWork,
+      // "Saved by closer" / "Not saved by closer" on a closer tag (mig 372).
+      can_tag_outcome: access.canWork,
       // The closer's card confirmation (mig 367): agents, the support manager,
       // compliance and superadmin. Not readonly_admin.
       can_card: cardConfirm.canView(access.role, { supportManager: access.isManager }),
@@ -1034,6 +1036,9 @@ router.post('/cases/:id/status', gate(async (req, res, access) => {
   res.json({ case: data });
 }));
 
+// What a support agent may record as the result of a closer tag (mig 372).
+const TAG_OUTCOMES = ['saved', 'not_saved'];
+
 // ── POST /support/policies/:saleId/tags -- tag a closer on a policy ─────────
 router.post('/policies/:saleId/tags', gate(async (req, res, access) => {
   if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can tag a closer' });
@@ -1086,9 +1091,11 @@ router.post('/policies/:saleId/tags', gate(async (req, res, access) => {
 //   an agent  -> the tags THEY wrote;
 //   a viewer  -> every tag on the clients the desk works (same scope as lists);
 //                an agent who is also the manager asks for that with all=1.
-// status = open (waiting on the closer) | done (answered) | anything else = all.
+// status = open (waiting on the closer) | done (answered) | saved / not_saved
+// (the closer's result, mig 372) | anything else = all.
 router.get('/tags/sent', gate(async (req, res, access) => {
   const status = ['open', 'done'].includes(req.query.status) ? req.query.status : null;
+  const outcome = TAG_OUTCOMES.includes(req.query.status) ? req.query.status : null;
   const everyone = access.isViewer && (!access.isAgent || req.query.all === '1');
   const scoped = (q) => {
     if (!everyone) return q.eq('tagged_by', req.user.id);
@@ -1097,18 +1104,21 @@ router.get('/tags/sent', gate(async (req, res, access) => {
     return q.in('client_name', access.clients);
   };
   const head = (st) => scoped(supabaseAdmin.from('retention_tags').select('id', { count: 'exact', head: true })).eq('status', st);
+  const headOut = (o) => scoped(supabaseAdmin.from('retention_tags').select('id', { count: 'exact', head: true })).eq('closer_outcome', o);
   let q = scoped(supabaseAdmin.from('retention_tags')
-    .select('id, sale_id, tagged_user_id, tagged_by, note, status, closer_note, created_at, done_at, client_name, customer_name, reference_no'))
+    .select('id, sale_id, tagged_user_id, tagged_by, note, status, closer_note, created_at, done_at, client_name, customer_name, reference_no, closer_outcome, outcome_at'))
     .order('created_at', { ascending: false }).limit(500);
   if (status) q = q.eq('status', status);
-  const [{ data, error }, open, done] = await Promise.all([q, head('open'), head('done')]);
+  if (outcome) q = q.eq('closer_outcome', outcome);
+  const [{ data, error }, open, done, saved, notSaved] = await Promise.all([q, head('open'), head('done'), headOut('saved'), headOut('not_saved')]);
   if (error) return res.status(500).json({ error: error.message });
 
   const tags = data || [];
   const names = await namesOf(tags.flatMap(t => [t.tagged_user_id, t.tagged_by]));
   res.json({
-    counts: { open: open.count || 0, done: done.count || 0 },
+    counts: { open: open.count || 0, done: done.count || 0, saved: saved.count || 0, not_saved: notSaved.count || 0 },
     all_agents: everyone,
+    can_set: access.canWork,
     tags: tags.map(t => ({
       ...t,
       closer_name: names[t.tagged_user_id] || 'Closer',
@@ -1116,6 +1126,28 @@ router.get('/tags/sent', gate(async (req, res, access) => {
       mine: t.tagged_by === req.user.id,
     })),
   });
+}));
+
+// ── POST /support/tags/:id/outcome -- "Saved by closer" / "Not saved by closer"
+// The support agent records what came of a tag (mig 372). It is the CLOSER's
+// result and lives on the tag: no retention_case is opened or changed, so it
+// never counts in the agent's own Saved / Not Saved. '' clears it. An agent
+// sets it on a tag they wrote; an agent who is also a viewer on any tag in
+// their client scope.
+router.post('/tags/:id/outcome', gate(async (req, res, access) => {
+  if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can set this' });
+  if (!safeUuid(req.params.id)) return res.status(404).json({ error: 'Tag not found' });
+  const raw = String(req.body?.outcome || '');
+  if (raw && !TAG_OUTCOMES.includes(raw)) return res.status(400).json({ error: 'Pick Saved by closer or Not saved by closer' });
+  const { data: tag } = await supabaseAdmin.from('retention_tags').select('id, tagged_by, client_name').eq('id', req.params.id).maybeSingle();
+  const inScope = tag && (tag.tagged_by === req.user.id
+    || (access.isViewer && (access.clients === null || (access.clients || []).includes(tag.client_name))));
+  if (!inScope) return res.status(404).json({ error: 'Tag not found' });
+  const { data, error } = await supabaseAdmin.from('retention_tags')
+    .update({ closer_outcome: raw || null, outcome_by: raw ? req.user.id : null, outcome_at: raw ? new Date().toISOString() : null })
+    .eq('id', tag.id).select('*').single();
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ tag: data });
 }));
 
 // ── GET /support/tags/mine -- the policies I have been tagged on ────────────

@@ -2438,3 +2438,28 @@ Monthly Status is "Cancelled" (key `refund_request`, `DELINQUENT_ALWAYS` in
 still need a cancelled policy. An active policy there has a blank "Cancelled
 on". On First Monthly such a row is on All only (no tab of its own). Changing
 the status to anything else takes it off. NOT clicked through in a browser.
+
+### Closer tags: "Saved by closer" / "Not saved by closer" (mig 372, applied 2026-12-17)
+- `retention_tags.closer_outcome` (`saved` | `not_saved` | NULL) + `outcome_by`
+  / `outcome_at`. Set by the SUPPORT AGENT, not the closer:
+  `POST /support/tags/:id/outcome { outcome }` ('' clears), behind `gate`,
+  `canWork` only; own tags, or any tag in scope for an agent who is a viewer.
+- **It is the closer's result and lives on the tag.** No `retention_cases` row
+  is opened or changed, so it never counts in the agent's own Saved / Not
+  Saved, the Agent Report or the case lists.
+- UI: a "Closer tags on this policy" box on `PolicyScreen` (one select per tag,
+  `work.can_tag_outcome`), and on Tagged Closers a "Closer result" column
+  (select to change) + two tabs, Saved by closer / Not saved by closer
+  (`GET /support/tags/sent?status=saved|not_saved`, counts in `counts`).
+  One History line per marked tag.
+- Allowed before the closer has replied (nothing forces the order).
+
+### First Monthly: a Days column (2026-12-17)
+No migration, browser only (`daysInfo()` in `FirstMonthly.jsx`).
+- Declined status: today (ET) minus the 1st monthly date = "N days late".
+- Approved: the day the status became Approved (`done_at`, ET) minus the 1st
+  monthly date = "Charged N days after". For a status written by an uploaded
+  report that day is the UPLOAD day, not the processor's charge date.
+- "Cancelled" (`refund_request`) and "Other" count nothing. Sorts, filters,
+  and is a CSV column.
+- NOT clicked through in a browser.

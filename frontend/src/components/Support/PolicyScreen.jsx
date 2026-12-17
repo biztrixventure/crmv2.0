@@ -105,6 +105,14 @@ export default function PolicyScreen({
           what: 'Closer finished the request', detail: t.closer_note,
         });
       }
+      // The closer's result, set by the support agent (mig 372). Not a case status.
+      if (t.closer_outcome && t.outcome_at) {
+        rows.push({
+          id: `tagout-${t.id}`, at: t.outcome_at, kind: 'tag', type: 'Tag', who: '',
+          what: `Closer ${t.tagged_name || ''}`.trim(),
+          pill: t.closer_outcome === 'saved' ? ['green', 'Saved by closer'] : ['red', 'Not saved by closer'],
+        });
+      }
     });
     (data.cases || []).forEach((k) => {
       rows.push({ id: `case-${k.id}`, at: k.created_at, kind: 'status', type: 'Status', who: k.agent_name, what: 'Started working this customer', pill: ['cs-open', 'In Progress'] });
@@ -205,6 +213,18 @@ export default function PolicyScreen({
       await load(); onChanged?.();
     } catch (e) {
       window.alert(errText(e, 'The reset did not go through. Try again.'));
+    } finally { setBusy(false); }
+  };
+
+  // "Saved by closer" / "Not saved by closer" on one tag. Kept on the tag.
+  const setTagOutcome = async (tagId, outcome) => {
+    setBusy(true);
+    try {
+      await client.post(`support/tags/${tagId}/outcome`, { outcome });
+      setFlash(outcome ? 'Closer result saved. It shows under Tagged Closers.' : 'Closer result cleared.');
+      await load(); onChanged?.();
+    } catch (e) {
+      window.alert(errText(e, 'The closer result did not save. Try again.'));
     } finally { setBusy(false); }
   };
 
@@ -318,6 +338,29 @@ export default function PolicyScreen({
           <div className="sx-note">
             {openTags === 1 ? 'A closer is tagged on this policy and has not finished yet.' : `${openTags} closers are tagged on this policy and have not finished yet.`}
             {' '}<button type="button" className="sx-link" onClick={() => { setTab('history'); setKind('tag'); }}>See tags</button>
+          </div>
+        )}
+
+        {data.tags.length > 0 && (
+          <div className="sx-note">
+            <b>Closer tags on this policy</b>
+            {data.tags.map((t) => (
+              <div key={t.id} style={{ marginTop: 4 }}>
+                {t.tagged_name || 'Closer'}: {t.status === 'done' ? (t.closer_note || 'Done (no note)') : 'has not replied yet'}
+                {' '}<label htmlFor={`sx-tagout-${t.id}`}>Closer result:</label>{' '}
+                {isWork && data.work?.can_tag_outcome
+                  ? (
+                    <select id={`sx-tagout-${t.id}`} className="sx-select" value={t.closer_outcome || ''} disabled={busy}
+                      onChange={(e) => setTagOutcome(t.id, e.target.value)}>
+                      <option value="">Not marked yet</option>
+                      <option value="saved">Saved by closer</option>
+                      <option value="not_saved">Not saved by closer</option>
+                    </select>
+                  )
+                  : <b id={`sx-tagout-${t.id}`}>{t.closer_outcome === 'saved' ? 'Saved by closer' : t.closer_outcome === 'not_saved' ? 'Not saved by closer' : 'Not marked yet'}</b>}
+              </div>
+            ))}
+            <div className="sx-hint">This is the closer's result. It is listed under Tagged Closers and does not count in your own Saved / Not Saved.</div>
           </div>
         )}
 

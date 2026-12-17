@@ -51,6 +51,7 @@ import { PickTh, useClientSort, useColumnFilters } from './sxSort';
 import ChartsButton from './SxCharts';
 import { day, dateTime, dayOfStamp, saleStatus, errText } from './supportFormat';
 import { fmTone } from './fmTone';
+import { todayET } from '../../utils/timezone';
 import Delinquent from './Delinquent';
 
 const VIEWS = [['due', 'Due today'], ['approved', 'Approved'], ['declined', 'Declined'], ['other', 'Other'], ['all', 'All']];
@@ -80,6 +81,32 @@ const cellText = (s) => {
   if (s.state === 'done') return s.result_label || 'Done';
   const w = WAITING[s.state];
   return typeof w === 'function' ? w(s) : (w || '');
+};
+
+// Days between the 1st monthly date and what happened to the payment.
+//   approved: the day the status became Approved minus the monthly date
+//             (how long after the date the payment was charged);
+//   declined: today minus the monthly date (how long the payment is late).
+// "Cancelled" and "Other" say nothing about a charge, so they count nothing.
+const NO_DAYS = ['refund_request', 'other'];
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const dayGap = (a, b) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000);
+const plural = (n) => `${n} day${n === 1 ? '' : 's'}`;
+const daysInfo = (r, today) => {
+  const s = r.steps?.final;
+  if (!s || s.state !== 'done' || !ISO_DAY.test(r.monthly_date || '') || NO_DAYS.includes(s.result)) return null;
+  const tone = fmTone(s.result);
+  if (tone === 'fm-paid') {
+    const on = etDay(s.done_at);
+    if (!on) return null;
+    const n = dayGap(on, r.monthly_date);
+    return { n, tone, text: n > 0 ? `Charged ${plural(n)} after` : n === 0 ? 'Charged on the date' : `Charged ${plural(-n)} before` };
+  }
+  if (tone === 'fm-declined') {
+    const n = dayGap(today, r.monthly_date);
+    return n > 0 ? { n, tone, text: `${plural(n)} late` } : { n: 0, tone: '', text: 'Not late yet' };
+  }
+  return null;
 };
 
 // A timestamp's day in US Eastern, as YYYY-MM-DD (what the date filter compares).
@@ -175,8 +202,9 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     ['policy_date', 'Policy date'], ['monthly', '1st Monthly date'], ['phone', 'CLI'], ['customer', 'Customer'],
     ['client', 'Client'], ['policy', 'Policy #'], ['status', 'Status'],
     ...followUps.map((f) => [f.step, f.label]),
-    ['final', '1st Monthly Status'], ['calls', 'Follow-up calls'], ['notes', 'Comments'],
+    ['final', '1st Monthly Status'], ['days', 'Days'], ['calls', 'Follow-up calls'], ['notes', 'Comments'],
   ];
+  const today = todayET();
   const colLabel = Object.fromEntries(COLS);
   const cols = useColumnFilters(loaded, {
     policy_date: (r) => [r.sale_date, day(r.sale_date)], monthly: (r) => [r.monthly_date, day(r.monthly_date)],
@@ -185,6 +213,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     status: (r) => (saleStatus(r.status).tone === 'cancelled' ? 'Cancelled' : 'Open'),
     ...Object.fromEntries(followUps.map((f) => [f.step, (r) => cellText(stepOf(r, f.step))])),
     final: statusCell,
+    days: (r) => { const d = daysInfo(r, today); return [d ? d.text : '', d ? d.text : 'Nothing to count']; },
     calls: (r) => [r.follow_up_calls || 0, r.follow_up_calls ? String(r.follow_up_calls) : 'None yet'],
     notes: (r) => [r.notes?.last ? 'yes' : '', r.notes?.last ? 'Has a comment' : 'No comment'],
   }, kept.filters);
@@ -196,6 +225,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     customer: (r) => r.customer_name, client: (r) => r.client_name, policy: (r) => r.policy_number || r.reference_no,
     status: (r) => saleStatus(r.status).label,
     ...Object.fromEntries(stepKeys.map((k) => [k, (r) => cellText(stepOf(r, k))])),
+    days: (r) => { const d = daysInfo(r, today); return d ? d.n : null; },
     calls: (r) => r.follow_up_calls || 0, notes: (r) => r.notes?.last?.note,
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
@@ -213,12 +243,12 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     (range.from || range.to) ? `first-monthly_${view}_${data.window.date_from}_${data.window.date_to}.csv` : `first-monthly_${view}_all-dates.csv`,
     ['Policy date', '1st Monthly date', 'CLI', 'Customer', 'Client', 'Policy #', 'Status',
       ...fuKeys.flatMap((k) => [stepLabel(k), `${stepLabel(k)} by`]),
-      '1st Monthly date Status', 'Status changed on', 'Status by', 'Status from', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
+      '1st Monthly date Status', 'Status changed on', 'Days', 'Status by', 'Status from', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
     rows.sorted.map((r) => [
       day(r.sale_date), day(r.monthly_date), r.customer_phone, r.customer_name, r.client_name,
       r.policy_number || r.reference_no, saleStatus(r.status).label,
       ...fuKeys.flatMap((k) => [cellText(stepOf(r, k)), stepOf(r, k).agent_name || '']),
-      cellText(r.steps.final), r.steps.final.state === 'done' ? dayOfStamp(r.steps.final.done_at) : '', r.steps.final.agent_name || '',
+      cellText(r.steps.final), r.steps.final.state === 'done' ? dayOfStamp(r.steps.final.done_at) : '', daysInfo(r, today)?.text || '', r.steps.final.agent_name || '',
       r.steps.final.state === 'done' ? (r.steps.final.source === 'file' ? 'Uploaded report' : 'Agent') : '',
       r.follow_up_calls || 0,
       r.last_follow_up ? `${dateTime(r.last_follow_up.created_at)} ${r.last_follow_up.agent_name || ''}: ${r.last_follow_up.note}` : '',
@@ -267,6 +297,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
           {' '}A declined status on an active policy is on Declined: call them. If the policy is cancelled it is not on Due today or
           Declined; it moves to Delinquent (the button beside All). The date under a 1st Monthly Status is the day it was last changed.
           {' '}<b>(file)</b> = from the uploaded payment report.
+          {' '}<b>Days</b>: for a declined payment, how many days it is late (1st monthly date to today); for an approved one, how many days after the 1st monthly date it was charged (the day the status became Approved).
           {' '}Click any column name to filter or sort by it. <b>Follow-up calls</b> = calls you made to the customer.
         </div>
         {byStatusDay && (
@@ -344,6 +375,15 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
                         </td>
                       );
                     })}
+                    {(() => {
+                      const d = daysInfo(r, today);
+                      return (
+                        <td className={`nowrap ${d?.tone || ''}`}
+                          title={d ? (d.tone === 'fm-paid' ? 'From the 1st monthly date to the day the status became Approved' : 'From the 1st monthly date to today') : ''}>
+                          {d ? d.text : ''}
+                        </td>
+                      );
+                    })()}
                     <td className="num nowrap" title={r.last_follow_up ? ['Last follow-up call', r.last_follow_up.agent_name, dateTime(r.last_follow_up.created_at), r.last_follow_up.note].filter(Boolean).join(' - ') : 'No follow-up call logged yet'}>
                       <b>{r.follow_up_calls || 0}</b>
                       {canWork && st.tone !== 'cancelled' && (

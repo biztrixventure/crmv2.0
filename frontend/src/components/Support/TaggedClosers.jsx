@@ -19,7 +19,9 @@ import { PickTh, useClientSort, useColumnFilters } from './sxSort';
 import ChartsButton from './SxCharts';
 import { dateTime, day, etDay, errText } from './supportFormat';
 
-const VIEWS = [['all', 'All'], ['open', 'Waiting for closer'], ['done', 'Closer replied']];
+const VIEWS = [['all', 'All'], ['open', 'Waiting for closer'], ['done', 'Closer replied'], ['saved', 'Saved by closer'], ['not_saved', 'Not saved by closer']];
+// The closer's result on a tag (mig 372). Set by the support agent; it is NOT the agent's own Saved / Not Saved.
+export const TAG_OUTCOME = { saved: 'Saved by closer', not_saved: 'Not saved by closer' };
 // A closer finishing a tag arrives as this notification.
 const LIVE_TYPES = ['support_tag_done'];
 
@@ -41,6 +43,7 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState('');
   keep.view = view; keep.search = search;
 
   const load = useCallback(async () => {
@@ -56,6 +59,16 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
   useEffect(() => { load(); }, [load]);
   useLiveRefresh(LIVE_TYPES, load);
 
+  const setOutcome = async (t, outcome) => {
+    setSaving(t.id); setError('');
+    try {
+      await client.post(`support/tags/${t.id}/outcome`, { outcome });
+      await load();
+    } catch (e) {
+      setError(errText(e, 'The result did not save. Try again.'));
+    } finally { setSaving(''); }
+  };
+
   const needle = search.toLowerCase();
   const all = data?.tags || [];
   const found = !needle ? all : all.filter((t) => [t.customer_name, t.reference_no, t.client_name, t.closer_name, t.tagged_by_name, t.note, t.closer_note]
@@ -67,18 +80,20 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
     note: (r) => r.note, status: (r) => (r.status === 'done' ? 'Replied' : 'Waiting'),
     reply: (r) => [r.status === 'done' ? (r.closer_note || 'Done (no note)') : '', r.status === 'done' ? (r.closer_note || 'Done (no note)') : 'No reply yet'],
     replied: (r) => (r.done_at ? dayCell(r.done_at) : ['', 'Not replied']),
+    result: (r) => [r.closer_outcome || '', TAG_OUTCOME[r.closer_outcome] || 'Not marked yet'],
   }, keep.filters);
   keep.filters = cols.filters;
   const rows = useClientSort(cols.visible, {
     tagged: (r) => r.created_at, customer: (r) => r.customer_name, client: (r) => r.client_name,
     policy: (r) => r.reference_no, closer: (r) => r.closer_name, agent: (r) => r.tagged_by_name,
-    note: (r) => r.note, status: (r) => r.status, reply: (r) => r.closer_note, replied: (r) => r.done_at,
+    note: (r) => r.note, status: (r) => r.status, reply: (r) => r.closer_note, replied: (r) => r.done_at, result: (r) => r.closer_outcome,
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
   const counts = data?.counts;
   const countOf = (k) => (!counts ? '' : ` (${k === 'all' ? counts.open + counts.done : counts[k]})`);
   const everyone = !!data?.all_agents;
-  const colCount = everyone ? 10 : 9;
+  const colCount = everyone ? 11 : 10;
+  const canSet = !!data?.can_set;
   const now = Date.now();
 
   return (
@@ -96,7 +111,7 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
         {search && <button type="button" className="sx-btn" onClick={() => { setSearchInput(''); setSearch(''); }}>Clear</button>}
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
         <ChartsButton title="Tagged Closers" disabled={!rows.sorted.length} rows={cols.visible} cell={cols.cell}
-          dims={[['status', 'Status'], ['closer', 'Closer'], ...(data?.all_agents ? [['agent', 'Tagged by']] : []), ['client', 'Client'], ['tagged', 'Tagged on'], ['replied', 'Replied on']]} />
+          dims={[['status', 'Status'], ['closer', 'Closer'], ...(data?.all_agents ? [['agent', 'Tagged by']] : []), ['result', 'Closer result'], ['client', 'Client'], ['tagged', 'Tagged on'], ['replied', 'Replied on']]} />
       </form>
 
       <div className="sx-body" style={{ paddingTop: 8 }}>
@@ -104,6 +119,7 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
         <div className="sx-hint" style={{ marginBottom: 6 }}>
           {everyone ? 'Every closer the support team has tagged' : 'Every closer you have tagged'}, and what each one answered. Newest first.
           {' '}The list updates by itself when a closer replies. Click a row to open the policy. Times are US Eastern.
+          {' '}<b>Closer result</b> is what the closer achieved{canSet ? '; pick or change it in that column' : ''}. It is kept here and does not count in an agent's own Saved / Not Saved.
         </div>
         <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 285px)' }}>
           <table className="sx-grid">
@@ -111,7 +127,7 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
               <tr>
                 {[['tagged', 'Tagged on'], ['customer', 'Customer'], ['client', 'Client'], ['policy', 'Policy Number'], ['closer', 'Closer'],
                   ...(everyone ? [['agent', 'Tagged by']] : []),
-                  ['note', 'What was asked'], ['status', 'Status'], ['reply', "Closer's reply"], ['replied', 'Replied on']].map(([k, label]) => (
+                  ['note', 'What was asked'], ['status', 'Status'], ['reply', "Closer's reply"], ['replied', 'Replied on'], ['result', 'Closer result']].map(([k, label]) => (
                   <PickTh key={k} label={label} k={k} {...th} {...cols.pick(k)} />
                 ))}
               </tr>
@@ -122,6 +138,8 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
                   {cols.active.length ? 'Nothing matches the filters.' : search ? 'Nothing matches your search.'
                     : view === 'open' ? 'No closer is holding a request. Everyone has replied.'
                       : view === 'done' ? 'No closer has replied yet.'
+                        : view === 'saved' ? 'No tag is marked Saved by closer.'
+                        : view === 'not_saved' ? 'No tag is marked Not saved by closer.'
                         : 'No closer has been tagged yet. Open a policy and press Tag Closer.'}
                 </div></td></tr>
               )}
@@ -149,6 +167,21 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
                     </td>
                     <td className="story">{done ? (t.closer_note || 'Done (no note)') : ''}</td>
                     <td className="nowrap">{dateTime(t.done_at)}</td>
+                    {/* The clicks here must not open the policy. */}
+                    <td className="nowrap" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      {canSet && (t.mine || everyone)
+                        ? (
+                          <select className="sx-select" aria-label="Closer result" value={t.closer_outcome || ''} disabled={saving === t.id}
+                            onChange={(e) => setOutcome(t, e.target.value)}>
+                            <option value="">Not marked yet</option>
+                            <option value="saved">{TAG_OUTCOME.saved}</option>
+                            <option value="not_saved">{TAG_OUTCOME.not_saved}</option>
+                          </select>
+                        )
+                        : t.closer_outcome
+                          ? <span className={`sx-pill ${t.closer_outcome === 'saved' ? 'green' : 'red'}`}>{TAG_OUTCOME[t.closer_outcome]}</span>
+                          : ''}
+                    </td>
                   </tr>
                 );
               })}
