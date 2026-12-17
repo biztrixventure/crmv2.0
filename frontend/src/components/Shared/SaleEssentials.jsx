@@ -71,10 +71,10 @@ export default function SaleEssentials({ sale, canFinancial = false }) {
   // Policy number: `sales.policy_number` is a GENERATED column reading
   // form_data PolicyNumber/policy_no/… (mig 080) and is NULL on effectively
   // every real row, because nobody enters those keys — the identifier staff
-  // actually quote is reference_no. The catalog's `ref` getter already tries
-  // policy_number first and falls back to reference_no, which is the order
-  // wanted here; this is why it reuses `ref` rather than reading a column.
-  const policy = get('ref', sale, fd);
+  // actually quote is reference_no. So: the policy number when there is one,
+  // else the reference number. (The copy catalog keeps the two as separate
+  // fields, `policy_number` and `ref`.)
+  const policy = get('policy_number', sale, fd) || get('ref', sale, fd);
 
   const down = get('down', sale, fd);
   const downLabel = down !== '' && !Number.isNaN(Number(down))

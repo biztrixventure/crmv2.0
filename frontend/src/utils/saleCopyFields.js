@@ -82,7 +82,11 @@ export const SALE_COPY_FIELDS = [
   // GET /sales/:id attaches both shapes. Read either, never sale.company_id —
   // a raw uuid in a spreadsheet cell helps nobody.
   { key: 'company',       label: 'Company',          get: (s) => s.company_name || s.companies?.name || '' },
-  { key: 'ref',           label: 'Policy / Ref #',   get: (s, fd) => s.policy_number || s.reference_no || gd(fd, 'SaleReferenceNo') },
+  // Two numbers, two fields. `ref` is the CRM's own Reference No; the client's
+  // Policy Number is `policy_number`. They were one "Policy / Ref #" field that
+  // copied the policy number whenever a sale had one.
+  { key: 'ref',           label: 'Reference #',      get: (s, fd) => s.reference_no || gd(fd, 'SaleReferenceNo') },
+  { key: 'policy_number', label: 'Policy Number',    get: (s, fd) => s.policy_number || gd(fd, 'PolicyNumber') },
   // Blank while the policy is live; "Cancelled <date>" once it is not.
   { key: 'cancel_status', label: 'Cancellation Status', get: (s) => (CANCELLED.has(s.status)
     ? ['Cancelled', String(s.cancellation_date || '').slice(0, 10)].filter(Boolean).join(' ') : '') },
