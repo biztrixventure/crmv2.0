@@ -23,7 +23,11 @@ function applySort(query, sortBy, sortDir, allowed, fallback) {
     q = query.order(fallback.col, { ascending: fallback.asc, nullsFirst: false });
   }
   // Deterministic tiebreaker so equal-valued rows don't shuffle across pages.
-  if (col !== 'created_at' && fallback.col !== 'created_at') {
+  // Keyed on the column actually sorted: testing the FALLBACK too meant a
+  // sort by sale_date on a list whose fallback is created_at got no
+  // tiebreaker, so one day's sales came back in arbitrary order and the
+  // newest sat in the middle of them.
+  if ((col || fallback.col) !== 'created_at') {
     q = q.order('created_at', { ascending: false, nullsFirst: false });
   }
   return q;
