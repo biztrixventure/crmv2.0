@@ -17,6 +17,7 @@ const {
 } = require('../models/helpers');
 const { clearFeatureCache } = require('../utils/featureGate');
 const { validatePassword, generateSecurePassword } = require('../utils/passwordValidator');
+const { restrictNewUser } = require('../utils/ipAccess');
 
 // A VICIdial agent id is the dialer's `user` field: short, alphanumeric, no
 // punctuation (WTI1002, ETC0895, TMC100259, 5006). Anything else cannot match a
@@ -640,6 +641,7 @@ router.post('/bulk', asyncHandler(async (req, res) => {
       }
 
       const authUserId = authData.user.id;
+      await restrictNewUser(authUserId, requestingUserId);   // new logins: global IP rules only
 
       await supabaseAdmin.from('user_profiles').insert({
         user_id: authUserId,
@@ -853,6 +855,9 @@ router.post(
       }
 
       logger.success('CREATE_USER', `Auth user created`, { user_id: authUser.user.id, email, password_source: passwordSource, needsVerification });
+
+      // New logins start IP-restricted: the global allow rules only.
+      await restrictNewUser(authUser.user.id, req.user?.id);
 
       // Create user profile
       logger.debug('CREATE_USER', 'Creating user profile', { user_id: authUser.user.id });

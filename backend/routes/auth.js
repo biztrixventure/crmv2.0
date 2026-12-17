@@ -5,7 +5,7 @@ const { asyncHandler } = require('../middleware/errorHandler');
 const { authMiddleware, requireRole } = require('../middleware/authMiddleware');
 const { resolveGovernance } = require('../utils/readonlyGovernance');
 const { resolveExportPerms } = require('../utils/egressGuard');
-const { guardLogin } = require('../utils/ipAccess');
+const { guardLogin, restrictNewUser } = require('../utils/ipAccess');
 
 const router = express.Router();
 
@@ -400,6 +400,8 @@ router.post(
         });
       }
 
+      await restrictNewUser(data.user.id);   // new logins: global IP rules only
+
       // Create user profile
       const { error: profileError } = await supabaseAdmin
         .from("user_profiles")
@@ -557,6 +559,7 @@ router.post(
       }
 
       const userId = data.user.id;
+      await restrictNewUser(userId, req.user?.id);   // new logins: global IP rules only
 
       // Create user profile
       await supabaseAdmin.from("user_profiles").upsert({

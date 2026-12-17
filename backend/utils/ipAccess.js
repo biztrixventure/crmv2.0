@@ -221,6 +221,29 @@ function invalidatePolicies() {
   _snapInflight = null;
 }
 
+// A NEW login starts RESTRICTED: with no rule of its own it gets in only from
+// the global allow rules (the office networks). Called by every route that
+// creates a staff login. An existing row is left alone (ignoreDuplicates), so
+// re-running a create over a login someone already set to 'anywhere' changes
+// nothing. Never throws: a failed stamp must not fail the user's creation --
+// the login is then 'anywhere' (no row) and shows so on the IP Access screen.
+async function restrictNewUser(userId, actorId = null) {
+  if (!userId) return false;
+  try {
+    const nowIso = new Date().toISOString();
+    const { error } = await supabaseAdmin.from('user_ip_access').upsert({
+      user_id: userId, ip_access_mode: 'restricted',
+      mode_changed_by: actorId || null, mode_changed_at: nowIso, updated_at: nowIso,
+    }, { onConflict: 'user_id', ignoreDuplicates: true });
+    if (error) throw new Error(error.message);
+    invalidatePolicies();
+    return true;
+  } catch (e) {
+    logger.warn('IP_ACCESS', `could not mark new user ${userId} restricted: ${e.message}`);
+    return false;
+  }
+}
+
 // Newest active company -- only needed to test the bypass permission, which is
 // granted per company role. Same derivation as authMiddleware.
 async function primaryCompanyId(userId) {
@@ -435,6 +458,7 @@ module.exports = {
   evaluateAccess,
   getSnapshot,
   invalidatePolicies,
+  restrictNewUser,
   isSuperAdminAccount,
   guardLogin,
   guardRequest,
