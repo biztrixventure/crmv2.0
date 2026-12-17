@@ -21,15 +21,26 @@ import { PickTh, useClientSort, useColumnFilters } from './sxSort';
 import ChartsButton from './SxCharts';
 import { day, dayOfStamp, errText } from './supportFormat';
 import { fmTone } from './fmTone';
+import { todayET } from '../../utils/timezone';
 import StepDialog from './StepDialog';
 
 const NO_ROWS = [];
 const COLS = [
   ['policy', 'Policy #'], ['customer', 'Customer'], ['phone', 'CLI'], ['client', 'Client'], ['policy_date', 'Policy date'],
   ['cancelled', 'Cancelled on'], ['reason', 'Cancellation reason'], ['monthly', '1st Monthly date'],
-  ['status', '1st Monthly Status'], ['changed', 'Status changed on'], ['note', 'Notes'],
+  ['status', '1st Monthly Status'], ['days', 'Days late'], ['changed', 'Status changed on'], ['note', 'Notes'],
 ];
 const monthlyOf = (r) => (r.sale?.monthly_date && r.sale.monthly_date !== '-' ? r.sale.monthly_date : '');
+// How long the first monthly payment has been unpaid: the 1st monthly date to
+// today (US Eastern). Every row here is an unpaid payment, so every row with a
+// real date counts. null = no date to count from, or the date is still ahead.
+const lateDays = (r, today) => {
+  const m = monthlyOf(r);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(m)) return null;
+  const n = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${m}T00:00:00Z`)) / 86400000);
+  return n > 0 ? n : null;
+};
+const lateText = (n) => (n == null ? '' : `${n} day${n === 1 ? '' : 's'} late`);
 
 export default function Delinquent({ me, canWork = false, onOpenSale, onExport }) {
   const [edit, setEdit] = useState(null);
@@ -49,6 +60,8 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
 
   const name = (r) => r.sale?.customer_name || r.customer_name || '(no name)';
   const changed = (r) => (r.final?.done_at ? dayOfStamp(r.final.done_at) : '');
+  const today = todayET();
+  const late = (r) => lateText(lateDays(r, today));
   const cols = useColumnFilters(data?.rows || NO_ROWS, {
     policy: (r) => r.policy_number, customer: name, phone: (r) => r.sale?.customer_phone, client: (r) => r.sale?.client_name,
     policy_date: (r) => [r.sale?.sale_date, day(r.sale?.sale_date)],
@@ -56,20 +69,22 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
     reason: (r) => r.cancel_reason,
     monthly: (r) => [monthlyOf(r), day(monthlyOf(r))],
     status: (r) => [r.final?.result, r.final?.result_label || ''],
+    days: (r) => [late(r), late(r) || 'Nothing to count'],
     changed, note: (r) => r.final?.note,
   });
   const rows = useClientSort(cols.visible, {
     policy: (r) => r.policy_number, customer: name, phone: (r) => r.sale?.customer_phone, client: (r) => r.sale?.client_name,
     policy_date: (r) => r.sale?.sale_date, cancelled: (r) => r.sale?.cancellation_date, reason: (r) => r.cancel_reason,
     monthly: monthlyOf, status: (r) => r.final?.result_label, changed: (r) => r.final?.done_at, note: (r) => r.final?.note,
+    days: (r) => lateDays(r, today),
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
 
   const exportRows = () => onExport(
     'delinquent.csv',
-    ['Policy #', 'Customer', 'CLI', 'Client', 'Policy date', 'Cancelled on', 'Cancellation reason', '1st Monthly date', '1st Monthly Status', 'Status changed on', 'Status from', 'Notes'],
+    ['Policy #', 'Customer', 'CLI', 'Client', 'Policy date', 'Cancelled on', 'Cancellation reason', '1st Monthly date', '1st Monthly Status', 'Days late', 'Status changed on', 'Status from', 'Notes'],
     rows.sorted.map((r) => [r.policy_number, name(r), r.sale?.customer_phone || '', r.sale?.client_name || '', day(r.sale?.sale_date),
-      day(r.sale?.cancellation_date), r.cancel_reason || '', day(monthlyOf(r)), r.final?.result_label || '', changed(r),
+      day(r.sale?.cancellation_date), r.cancel_reason || '', day(monthlyOf(r)), r.final?.result_label || '', late(r), changed(r),
       r.final?.source === 'file' ? 'Uploaded report' : 'Agent', r.final?.note || '']),
   );
 
@@ -91,6 +106,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
           Every cancelled policy whose 1st Monthly Status is a decline. It fills itself: no report file is uploaded.
           An active policy with a declined payment is not here; it is on First Monthly, Declined, where it is called.
           It moves here when the policy is cancelled. A policy whose 1st Monthly Status is "Cancelled" is here too, active or not.{canWork ? ' Click a status to change it.' : ''} Click any column name to filter or sort by it.
+          {' '}<b>Days late</b> = from the 1st monthly date to today.
         </div>
         {cols.active.length > 0 && (
           <div className="sx-note" style={{ marginBottom: 6 }}>
@@ -136,6 +152,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
                       : (r.final?.result_label || '')}
                     {r.final?.source === 'file' && <span className="fm-file"> (file)</span>}
                   </td>
+                  <td className={`nowrap ${late(r) ? 'fm-declined' : ''}`} title="From the 1st monthly date to today">{late(r)}</td>
                   <td className="nowrap">{changed(r)}</td>
                   <td className="story">{r.final?.note}</td>
                 </tr>
