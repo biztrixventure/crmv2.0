@@ -965,6 +965,9 @@ router.get('/sales', asyncHandler(async (req, res) => {
     payout_status, payout_confirmed,
     // The support desk's work on a policy: in_progress / saved / lost (comma list).
     support_status,
+    // Payment (Support) column: 'Y' = saved by support AND payment charged by
+    // support (mig 373); 'N' = everything else. Absent = no filter.
+    support_payment,
     // Paid to closer / Paid to Partner (mig 246/249) — plain booleans, the
     // Payout section's two count tiles double as filters: 'true' narrows the
     // list to that flag, any other value (including absent) is "no filter".
@@ -1061,7 +1064,11 @@ router.get('/sales', asyncHandler(async (req, res) => {
   // EXCEPT under the support filter: there the range means WHEN THE SUPPORT
   // DESK SAVED / LOST the policy (below). A policy saved this month was sold
   // months ago, so "This month" by sale date showed 4 of 18 saved policies.
-  if (!supportStatusList.length) {
+  // The Payment = Y list is the same case: a policy saved and charged this
+  // month was usually sold months ago, so the sale-date range is not applied.
+  const paymentFilter = ['Y', 'N'].includes(String(support_payment || '').toUpperCase())
+    ? String(support_payment).toUpperCase() : '';
+  if (!supportStatusList.length && paymentFilter !== 'Y') {
     if (date_from) query = query.gte('sale_date', date_from);
     if (date_to)   query = query.lte('sale_date', date_to);
   }
@@ -1086,6 +1093,28 @@ router.get('/sales', asyncHandler(async (req, res) => {
     const inRange = (c) => { if (!from && !to) return true; const d = etDay(c.updated_at); return (!from || d >= from) && (!to || d <= to); };
     const ids = [...new Set((cs || []).filter(inRange).map(c => c.sale_id))];
     query = ids.length ? query.in('id', ids) : query.eq('id', '00000000-0000-0000-0000-000000000000');
+  }
+  // Payment (Support) filter. The Y set is small (ticked by hand), so it is
+  // resolved to sale ids: charged mark ON and the LATEST case saved -- the
+  // same rule the column prints.
+  if (paymentFilter) {
+    const { data: ch, error: chErr } = await supabaseAdmin.from('support_payment_charged')
+      .select('sale_id').eq('charged', true).limit(SUPPORT_FILTER_MAX);
+    if (chErr) return res.status(500).json({ error: chErr.message });
+    const chargedIds = (ch || []).map(x => x.sale_id);
+    const latest = {};
+    for (let i = 0; i < chargedIds.length; i += 200) {
+      const { data: cs } = await supabaseAdmin.from('retention_cases')
+        .select('sale_id, status, updated_at').in('sale_id', chargedIds.slice(i, i + 200))
+        .order('updated_at', { ascending: true });
+      (cs || []).forEach(c => { if (SUPPORT_CASE_KEY[c.status]) latest[c.sale_id] = c.status; });
+    }
+    const yIds = chargedIds.filter(id => latest[id] === 'saved');
+    if (paymentFilter === 'Y') {
+      query = yIds.length ? query.in('id', yIds) : query.eq('id', '00000000-0000-0000-0000-000000000000');
+    } else if (yIds.length) {
+      query = query.not('id', 'in', `(${yIds.join(',')})`);
+    }
   }
   query = applySaleSearch(query);
 

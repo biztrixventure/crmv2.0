@@ -53,6 +53,8 @@ const COLUMN_DEPS = {
     car_model:         ['car_model', 'form_data'],
     car_miles:         ['car_miles', 'form_data'],
     car_vin:           ['car_vin', 'form_data'],
+    // Payment (Support), mig 373 -- attached by GET /compliance/sales.
+    support_payment:   ['support_payment'],
   },
   transfers: {
     // customerName()/transferPhone() both read form_data (+ normalized_phone).

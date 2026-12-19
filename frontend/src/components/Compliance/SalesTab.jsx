@@ -242,6 +242,8 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
   const [payoutStatuses, setPayoutStatuses]       = useState([]);
   // Support desk: Saved / Not Saved / In Progress (everyone on this tab).
   const [supportStatuses, setSupportStatuses]     = useState([]);
+  // Payment (Support): '' = all, 'Y' = saved + payment charged by support, 'N' = the rest.
+  const [supportPayment, setSupportPayment]       = useState('');
   const [payoutConfirmeds, setPayoutConfirmeds]   = useState([]);
   const [payoutKpis, setPayoutKpis]           = useState(null);
   const [payoutConfirmedKpis, setPayoutConfirmedKpis] = useState(null);
@@ -365,6 +367,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
           charge_from: chargeFrom || undefined, charge_to: chargeTo || undefined,
           date_from: dateFrom || undefined, date_to: dateTo || undefined,
           support_status: supportStatuses.join(',') || undefined,
+          support_payment: supportPayment || undefined,
           // Payout section (superadmin only — plain undefined for everyone else).
           payout_status: payoutStatuses.join(',') || undefined,
           payout_confirmed: payoutConfirmeds.join(',') || undefined,
@@ -398,7 +401,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
       const httpStatus = e.response?.status;   // not the `status` filter above
       setLoadError(e.response?.data?.error || (httpStatus ? `the server returned ${httpStatus}` : (e.message || 'the request failed')));
     } finally { setLoading(false); }
-  }, [search, statuses, companyIds, closerIds, disposition, chargeFrom, chargeTo, dateFrom, dateTo, supportStatuses, payoutStatuses, payoutConfirmeds, paidToCloserFilter, paidToPartnerFilter, page, tq.version, tq.params, abortable]);
+  }, [search, statuses, companyIds, closerIds, disposition, chargeFrom, chargeTo, dateFrom, dateTo, supportStatuses, supportPayment, payoutStatuses, payoutConfirmeds, paidToCloserFilter, paidToPartnerFilter, page, tq.version, tq.params, abortable]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -578,6 +581,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
     // exports did not, so a narrowed charge window exported every post-date.
     charge_from: chargeFrom || undefined, charge_to: chargeTo || undefined,
     support_status: supportStatuses.join(',') || undefined,
+    support_payment: supportPayment || undefined,
     payout_status: payoutStatuses.join(',') || undefined, payout_confirmed: payoutConfirmeds.join(',') || undefined,
     paid_to_closer: paidToCloserFilter ? 'true' : undefined, paid_to_partner: paidToPartnerFilter ? 'true' : undefined,
     // Column filters (Client, etc.) + sort — same params the on-screen table's
@@ -658,6 +662,13 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
             <MultiFilterSelect value={supportStatuses} onChange={v => { setSupportStatuses(v); setPage(1); }}
               options={SUPPORT_STATUSES.map(k => ({ value: k, label: SUPPORT_LABEL[k] }))}
               placeholder="All support" title="Filter by the support desk's result (Saved / Not Saved). While this is on, the date range is the day support saved / closed the policy, not the sale date." />
+            {/* Payment (Support): Y = saved by support and payment charged by support. */}
+            <FilterSelect value={supportPayment} onChange={e => { setSupportPayment(e.target.value); setPage(1); }}
+              title="Filter by the Payment (Support) column. Y = saved by support and payment charged by support. While Y is picked, the sale-date range is not applied.">
+              <option value="">Payment: all</option>
+              <option value="Y">Payment: Y</option>
+              <option value="N">Payment: N</option>
+            </FilterSelect>
             {isPostDate && (
               <span className="inline-flex items-center gap-1.5">
                 <span className="text-xs font-semibold" style={{ color: 'var(--color-text-secondary)' }}>Charge:</span>
@@ -696,7 +707,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
           const monthRange = getPresetRange('month');
           setDateFrom(monthRange.date_from || ''); setDateTo(monthRange.date_to || '');
           setChargeFrom(''); setChargeTo(''); setPage(1);
-          setPayoutStatuses([]); setPayoutConfirmeds([]); setSupportStatuses([]);
+          setPayoutStatuses([]); setPayoutConfirmeds([]); setSupportStatuses([]); setSupportPayment('');
           setPaidToCloserFilter(false); setPaidToPartnerFilter(false);
           tq.clearFilter('client_name');
         }}
