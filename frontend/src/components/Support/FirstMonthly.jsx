@@ -54,12 +54,13 @@ import { fmTone } from './fmTone';
 import { todayET } from '../../utils/timezone';
 import Delinquent from './Delinquent';
 
-const VIEWS = [['due', 'Due today'], ['approved', 'Approved'], ['declined', 'Declined'], ['other', 'Other'], ['all', 'All']];
+const VIEWS = [['due', 'Due today'], ['approved', 'Approved'], ['declined', 'Declined'], ['other', 'Other'], ['charged', 'Charged by support'], ['all', 'All']];
 const EMPTY = {
   due: 'Nothing is due today. Open "All" to see every policy in the list.',
   approved: 'No first monthly here is approved yet.',
   declined: 'No first monthly here is declined.',
   other: 'No first monthly here has the status "Other".',
+  charged: 'No payment here is marked as charged by support. Tick the "Charged by support" box on a policy and it appears here.',
   all: 'No policies in this date range.',
 };
 const DELINQUENT = 'delinquent';
@@ -202,7 +203,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     ['policy_date', 'Policy date'], ['monthly', '1st Monthly date'], ['phone', 'CLI'], ['customer', 'Customer'],
     ['client', 'Client'], ['policy', 'Policy #'], ['status', 'Status'],
     ...followUps.map((f) => [f.step, f.label]),
-    ['final', '1st Monthly Status'], ['days', 'Days'], ['calls', 'Follow-up calls'], ['notes', 'Comments'],
+    ['final', '1st Monthly Status'], ['charged', 'Charged by support'], ['days', 'Days'], ['calls', 'Follow-up calls'], ['notes', 'Comments'],
   ];
   const today = todayET();
   const colLabel = Object.fromEntries(COLS);
@@ -213,6 +214,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     status: (r) => (saleStatus(r.status).tone === 'cancelled' ? 'Cancelled' : 'Open'),
     ...Object.fromEntries(followUps.map((f) => [f.step, (r) => cellText(stepOf(r, f.step))])),
     final: statusCell,
+    charged: (r) => [r.payment_charged ? 'yes' : '', r.payment_charged ? 'Charged by support' : 'Not marked'],
     days: (r) => { const d = daysInfo(r, today); return [d ? d.text : '', d ? d.text : 'Nothing to count']; },
     calls: (r) => [r.follow_up_calls || 0, r.follow_up_calls ? String(r.follow_up_calls) : 'None yet'],
     notes: (r) => [r.notes?.last ? 'yes' : '', r.notes?.last ? 'Has a comment' : 'No comment'],
@@ -225,6 +227,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     customer: (r) => r.customer_name, client: (r) => r.client_name, policy: (r) => r.policy_number || r.reference_no,
     status: (r) => saleStatus(r.status).label,
     ...Object.fromEntries(stepKeys.map((k) => [k, (r) => cellText(stepOf(r, k))])),
+    charged: (r) => (r.payment_charged ? 1 : 0),
     days: (r) => { const d = daysInfo(r, today); return d ? d.n : null; },
     calls: (r) => r.follow_up_calls || 0, notes: (r) => r.notes?.last?.note,
   });
@@ -238,17 +241,31 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     });
   };
 
+  // "Payment charged by support": the agent ticks it on the row. Its own tab
+  // lists every ticked policy; a SAVED one shows as Y to compliance.
+  const [charging, setCharging] = useState('');
+  const setCharged = async (row, charged) => {
+    setCharging(row.id); setError('');
+    try {
+      await client.post(`support/first-monthly/${row.id}/charged`, { charged });
+      await load();
+    } catch (e) { setError(errText(e, 'The charged mark was not saved. Try again.')); }
+    finally { setCharging(''); }
+  };
+
   const fuKeys = followUps.map((f) => f.step);
   const exportRows = () => onExport(
     (range.from || range.to) ? `first-monthly_${view}_${data.window.date_from}_${data.window.date_to}.csv` : `first-monthly_${view}_all-dates.csv`,
     ['Policy date', '1st Monthly date', 'CLI', 'Customer', 'Client', 'Policy #', 'Status',
       ...fuKeys.flatMap((k) => [stepLabel(k), `${stepLabel(k)} by`]),
-      '1st Monthly date Status', 'Status changed on', 'Days', 'Status by', 'Status from', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
+      '1st Monthly date Status', 'Status changed on', 'Charged by support', 'Charged marked by', 'Days', 'Status by', 'Status from', 'Follow-up calls', 'Last follow-up call', 'Notes', 'Comments'],
     rows.sorted.map((r) => [
       day(r.sale_date), day(r.monthly_date), r.customer_phone, r.customer_name, r.client_name,
       r.policy_number || r.reference_no, saleStatus(r.status).label,
       ...fuKeys.flatMap((k) => [cellText(stepOf(r, k)), stepOf(r, k).agent_name || '']),
-      cellText(r.steps.final), r.steps.final.state === 'done' ? dayOfStamp(r.steps.final.done_at) : '', daysInfo(r, today)?.text || '', r.steps.final.agent_name || '',
+      cellText(r.steps.final), r.steps.final.state === 'done' ? dayOfStamp(r.steps.final.done_at) : '',
+      r.payment_charged ? 'Yes' : 'No', r.payment_charged ? `${r.payment_charged.by_name || ''} ${dayOfStamp(r.payment_charged.at)}`.trim() : '',
+      daysInfo(r, today)?.text || '', r.steps.final.agent_name || '',
       r.steps.final.state === 'done' ? (r.steps.final.source === 'file' ? 'Uploaded report' : 'Agent') : '',
       r.follow_up_calls || 0,
       r.last_follow_up ? `${dateTime(r.last_follow_up.created_at)} ${r.last_follow_up.agent_name || ''}: ${r.last_follow_up.note}` : '',
@@ -298,6 +315,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
           Declined; it moves to Delinquent (the button beside All). The date under a 1st Monthly Status is the day it was last changed.
           {' '}<b>(file)</b> = from the uploaded payment report.
           {' '}<b>Days</b>: for a declined payment, how many days it is late (1st monthly date to today); for an approved one, how many days after the 1st monthly date it was charged (the day the status became Approved).
+          {' '}<b>Charged by support</b>: tick it when support has charged the payment; every ticked policy is on the Charged by support tab.
           {' '}Click any column name to filter or sort by it. <b>Follow-up calls</b> = calls you made to the customer.
         </div>
         {byStatusDay && (
@@ -375,6 +393,18 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
                         </td>
                       );
                     })}
+                    <td className={`nowrap ${r.payment_charged ? 'fm-paid' : ''}`}
+                      title={r.payment_charged ? ['Charged by support', r.payment_charged.by_name, dateTime(r.payment_charged.at)].filter(Boolean).join(' - ') : 'Tick when support has charged this payment'}>
+                      {canWork
+                        ? (
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                            <input type="checkbox" checked={!!r.payment_charged} disabled={charging === r.id}
+                              onChange={(e) => setCharged(r, e.target.checked)} />
+                            {r.payment_charged ? 'Charged' : ''}
+                          </label>
+                        )
+                        : (r.payment_charged ? 'Charged' : '')}
+                    </td>
                     {(() => {
                       const d = daysInfo(r, today);
                       return (

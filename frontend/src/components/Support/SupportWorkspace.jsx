@@ -85,6 +85,7 @@ const PAGE_SORT = {
     updated: (r) => r.updated_at || '',
     monthly_date: mdOf,
     policy_status: (r) => (r.sale ? saleStatus(r.sale.status).label : ''),
+    charged: (r) => [r.payment_charged ? 'yes' : '', r.payment_charged ? 'Charged by support' : 'Not marked'],
   },
 };
 // What each case column is FILTERED by ([key, label] where they differ).
@@ -103,6 +104,7 @@ const caseFilters = (outcomes) => ({
   updated: (r) => dayCell(r.updated_at),
   monthly_date: (r) => [mdOf(r), monthlyDate(mdOf(r))],
   policy_status: (r) => (r.sale ? saleStatus(r.sale.status).label : 'Removed'),
+  charged: (r) => [r.payment_charged ? 'yes' : '', r.payment_charged ? 'Charged by support' : 'Not marked'],
 });
 // The wording of a value the server listed for a policy column (it sends keys).
 // Exported: Client Policies filters the same grid.
@@ -496,11 +498,12 @@ function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, showAge
           {H('Updated', 'updated')}
           {H('Monthly Date', 'monthly_date')}
           {H('Policy', 'policy_status')}
+          {H('Payment charged', 'charged')}
         </tr>
       </thead>
       <tbody>
         {!loading && rows.length === 0 && (
-          <tr><td colSpan={showAgent ? 13 : 12}><div className="sx-empty">
+          <tr><td colSpan={showAgent ? 14 : 13}><div className="sx-empty">
             {filter.active.length ? 'Nothing matches the filters.' : view === 'followups' ? 'No follow-ups scheduled. Pick a follow-up time when you log a call and it appears here.' : 'Nothing in this list.'}
           </div></td></tr>
         )}
@@ -526,6 +529,10 @@ function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, showAge
               <td className="nowrap">{dateTime(r.updated_at)}</td>
               <td className="nowrap">{monthlyDate(r.sale?.monthly_date)}</td>
               <td className="nowrap">{r.sale ? st.label : 'Removed'}</td>
+              <td className={`nowrap ${r.payment_charged ? 'fm-paid' : ''}`}
+                title={r.payment_charged ? ['Charged by support', r.payment_charged.by_name, dateTime(r.payment_charged.at)].filter(Boolean).join(' - ') : ''}>
+                {r.payment_charged ? 'Charged' : ''}
+              </td>
             </tr>
           );
         })}

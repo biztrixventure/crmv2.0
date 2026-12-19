@@ -8,6 +8,7 @@ import { useExportColumns } from '../../hooks/useExportColumns';
 import client from '../../api/client';
 import SaleDetailDrawer from '../Shared/SaleDetailDrawer';
 import ExportModal from './ExportModal';
+import SupportCancelRequests from './SupportCancelRequests';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import { SALE_EVENTS } from '../../utils/liveEvents';
 import {
@@ -104,6 +105,9 @@ const QueueTab = ({ companyList }) => {
           </FilterSelect>
         }
       />
+
+      {/* Support's cancellation requests: KPI tiles + approve / reject (mig 373). */}
+      <SupportCancelRequests onDecided={load} onOpenSale={setDetailSale} />
 
       {msg && <Alert variant="error" className="mb-4">{msg}</Alert>}
       {approveMsg && <Alert variant="error" className="mb-4">{approveMsg}</Alert>}

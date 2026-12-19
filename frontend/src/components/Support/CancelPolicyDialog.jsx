@@ -1,7 +1,8 @@
-// A support agent cancels an ACTIVE policy: cancellation date + reason, the
-// same two things compliance fills in. The server runs compliance's own update
-// (routes/support.js -> complianceUpdateSale), so the policy ends up exactly as
-// if compliance had cancelled it. There are no payout fields here on purpose.
+// A support agent ASKS for an ACTIVE policy to be cancelled: cancellation date
+// + reason, the same two things compliance fills in. Since mig 373 this does
+// not cancel anything: it files a request, and compliance approves or rejects
+// it in the Review Queue. On approval compliance's own update runs in the
+// reviewer's name. There are no payout fields here on purpose.
 //
 // target = { saleId, customer, policy, saleDate }.
 import { useState } from 'react';
@@ -26,17 +27,17 @@ export default function CancelPolicyDialog({ target, reasons = [], onClose, onDo
       });
       await onDone();
     } catch (e) {
-      setError(errText(e, 'The policy was not cancelled. Try again.'));
+      setError(errText(e, 'The request was not sent. Try again.'));
       setBusy(false);
     }
   };
 
   return (
-    <SxDialog title={`Cancel policy - ${target.customer || 'Customer'}`} onClose={onClose} busy={busy}
+    <SxDialog title={`Ask to cancel policy - ${target.customer || 'Customer'}`} onClose={onClose} busy={busy}
       footer={<>
         <button type="button" className="sx-btn" onClick={onClose} disabled={busy}>Keep it active</button>
         <button type="button" className="sx-btn sx-btn-stop" disabled={busy || !date || !reason} onClick={save}>
-          {busy ? 'Cancelling...' : 'Cancel the policy'}
+          {busy ? 'Sending...' : 'Send to compliance'}
         </button>
       </>}>
       {error && <div className="sx-note bad" role="alert">{error}</div>}
@@ -63,8 +64,8 @@ export default function CancelPolicyDialog({ target, reasons = [], onClose, onDo
           onChange={(e) => setNote(e.target.value)} placeholder="What the customer said." />
       </div>
       <div className="sx-note">
-        This changes the policy itself to <b>Cancelled</b>, the same as compliance doing it. It moves to the Cancelled tab.
-        Only compliance can make it active again.
+        This does <b>not</b> cancel the policy. It sends a request to compliance. The policy stays active until
+        compliance approves it; you are notified when they approve or reject.
       </div>
     </SxDialog>
   );

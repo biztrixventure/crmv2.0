@@ -315,7 +315,7 @@ export default function PolicyScreen({
             {data.work?.can_cancel && (
               <>
                 <span className="sx-tool-sep" />
-                <button type="button" className="sx-tool" onClick={() => setCancelling(true)}><Ban size={15} /> Cancel Policy</button>
+                <button type="button" className="sx-tool" title="Ask compliance to cancel this policy" onClick={() => setCancelling(true)}><Ban size={15} /> Request Cancel</button>
               </>
             )}
           </>
@@ -331,6 +331,18 @@ export default function PolicyScreen({
 
       <div className="sx-body">
         {flash && <div className="sx-note good" role="status">{flash}</div>}
+        {data.cancel_request?.status === 'pending' && (
+          <div className="sx-note">
+            Cancellation requested by {data.cancel_request.requested_by_name || 'support'} on {dateTime(data.cancel_request.requested_at)}
+            {' '}({data.cancel_request.reason_label}). <b>Waiting for compliance.</b> The policy stays active until they approve it.
+          </div>
+        )}
+        {data.cancel_request?.status === 'rejected' && (
+          <div className="sx-note bad">
+            Compliance rejected the cancellation request{data.cancel_request.decided_by_name ? ` (${data.cancel_request.decided_by_name})` : ''}
+            {data.cancel_request.decision_note ? `: ${data.cancel_request.decision_note}` : '.'}
+          </div>
+        )}
         {isWork && data.work?.reason === 'other_agent' && (
           <div className="sx-note">This customer is being worked by {data.work.held_by}. You can read the policy but not log calls on it.</div>
         )}
@@ -418,6 +430,17 @@ export default function PolicyScreen({
           <Fld label="Monthly Date" value={monthlyDate(f.Monthly_Date)} />
           <Fld label="Payment Duration" value={f.Payment_Duration} />
           <Fld label="1st Monthly Status" value={fmFinal?.result_label || 'No status yet'} cls={fmFinal ? fmTone(fmFinal.result) : ''} />
+          <Fld label="Charged by support" cls={data.payment_charged ? 'fm-paid' : ''}
+            value={isWork && data.work?.can_charged
+              ? (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
+                  title={data.payment_charged ? [data.payment_charged.by_name, dateTime(data.payment_charged.at)].filter(Boolean).join(' - ') : 'Tick when support has charged this payment'}>
+                  <input type="checkbox" checked={!!data.payment_charged} disabled={busy}
+                    onChange={(e) => { const on = e.target.checked; run(() => client.post(`support/first-monthly/${p.id}/charged`, { charged: on }), on ? 'Marked: payment charged by support.' : 'Charged mark removed.'); }} />
+                  {data.payment_charged ? 'Yes' : 'No'}
+                </label>
+              )
+              : (data.payment_charged ? 'Yes' : 'No')} />
 
           <Fld label="Vehicle Odometer" value={num(p.car_miles) || f.Miles} />
           <Fld label="State" value={f.State} />
@@ -599,7 +622,7 @@ export default function PolicyScreen({
       {cancelling && (
         <CancelPolicyDialog target={{ saleId: p.id, customer: p.customer_name, policy: p.policy_number || p.reference_no, saleDate: p.sale_date }}
           reasons={cancelReasons} onClose={() => setCancelling(false)}
-          onDone={async () => { setCancelling(false); setFlash('Policy cancelled. It is now in the Cancelled tab.'); await load(); onChanged?.(); }} />
+          onDone={async () => { setCancelling(false); setFlash('Cancellation request sent to compliance. The policy stays active until they approve it.'); await load(); onChanged?.(); }} />
       )}
 
       {dialog === 'call' && (

@@ -1157,9 +1157,18 @@ router.get('/sales', asyncHandler(async (req, res) => {
         const { data: ps } = await supabaseAdmin.from('user_profiles').select('user_id, first_name, last_name').in('user_id', agentIds);
         (ps || []).forEach(p => { names[p.user_id] = [p.first_name, p.last_name].filter(Boolean).join(' '); });
       }
+      // Payment column (mig 373): Y = the desk SAVED the policy AND an agent
+      // ticked "payment charged by support". Everything else is N.
+      const charged = new Set();
+      {
+        const { data: ch } = await supabaseAdmin.from('support_payment_charged')
+          .select('sale_id').eq('charged', true).in('sale_id', pageIds);
+        (ch || []).forEach(x => charged.add(x.sale_id));
+      }
       for (const s of enriched) {
         const c = bySale[s.id];
         if (c) s.support_case = { status: SUPPORT_CASE_KEY[c.status], agent_name: names[c.agent_id] || null, updated_at: c.updated_at };
+        s.support_payment = c && c.status === 'saved' && charged.has(s.id) ? 'Y' : 'N';
       }
     }
   } catch (_) { /* no badge, list still answers */ }

@@ -649,9 +649,10 @@ router.get('/cases', gate(async (req, res, access) => {
     (s || []).forEach(x => { saleBy[x.id] = x; });
   }
   const names = await namesOf(cases.map(c => c.agent_id));
+  const chargedBy = await chargedMap(saleIds);       // "payment charged by support" (mig 373)
   res.json({
     total: count || 0, page, limit,
-    cases: cases.map(c => ({ ...c, agent_name: names[c.agent_id] || null, sale: saleBy[c.sale_id] || null })),
+    cases: cases.map(c => ({ ...c, agent_name: names[c.agent_id] || null, sale: saleBy[c.sale_id] || null, payment_charged: chargedOut(chargedBy[c.sale_id]) })),
   });
 }));
 
@@ -702,6 +703,14 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
     ...tags.flatMap(t => [t.tagged_user_id, t.tagged_by]),
   ]);
 
+  let cancelReq = null;
+  {
+    const { data: crs } = await supabaseAdmin.from('support_cancel_requests').select(CANCEL_REQ_COLS)
+      .eq('sale_id', sale.id).order('requested_at', { ascending: false }).limit(1);
+    if (crs && crs[0]) cancelReq = (await decorateCancelRequests(crs))[0];
+  }
+  const chargedBy = await chargedMap([sale.id]);
+
   const fd = sale.form_data || {};
   const form = {};
   FORM_KEYS.forEach(k => { if (fd[k] !== undefined && fd[k] !== null && fd[k] !== '') form[k] = fd[k]; });
@@ -737,13 +746,19 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
     // From the client's uploaded reports (mig 361). Missing tables read as none.
     delinquent: (delRes.data || [])[0] || null,
     payments: txnRes.data || [],
+    // mig 373: the cancellation request waiting for (or decided by) compliance,
+    // and the "payment charged by support" mark.
+    cancel_request: cancelReq,
+    payment_charged: chargedOut(chargedBy[sale.id]),
     // Can THIS caller log a call right now, and if not, why.
     work: {
       can: access.canWork && (!live || live.agent_id === req.user.id),
       // A comment, a policy-update call and a cancellation are not retention
       // work, so they do not need the customer to be this agent's.
       can_note: access.canWork,
-      can_cancel: access.canWork && sale.status === 'closed_won',
+      // Asks compliance (mig 373); not while a request is already waiting.
+      can_cancel: access.canWork && sale.status === 'closed_won' && cancelReq?.status !== 'pending',
+      can_charged: access.canWork,
       can_monthly_date: access.canWork && !CANCELLED.includes(sale.status),
       // The 1st Monthly Status may be set on ANY policy, active or cancelled.
       can_fm_status: access.canWork,
@@ -915,35 +930,220 @@ router.post('/policies/:saleId/reset-work', gate(async (req, res, access) => {
   res.json({ removed: n });
 }));
 
+// SINCE mig 373 THIS NO LONGER CANCELS ANYTHING. It files a request in
+// support_cancel_requests; compliance approves or rejects it
+// (POST /support/cancel-requests/:id/decide). On approval compliance's own
+// update runs IN THE REVIEWER'S NAME, so the sale's history and timeline name
+// the compliance person, not the agent. The path is unchanged so a browser tab
+// on the previous build files a request too instead of cancelling.
+const CANCEL_REQ_COLS = 'id, sale_id, client_name, customer_name, reference_no, cancellation_date, cancellation_reason_key, note, status, requested_by, requested_at, decided_by, decided_at, decision_note';
+const mayDecideCancel = (access) => access.role === 'superadmin' || access.role === 'compliance_manager';
+async function decorateCancelRequests(rows) {
+  const [names, reasons] = await Promise.all([
+    namesOf(rows.flatMap(r => [r.requested_by, r.decided_by])), cancelReasons(),
+  ]);
+  const label = Object.fromEntries(reasons.map(r => [r.key, r.label]));
+  return rows.map(r => ({
+    ...r,
+    reason_label: label[r.cancellation_reason_key] || r.cancellation_reason_key,
+    requested_by_name: names[r.requested_by] || null,
+    decided_by_name: names[r.decided_by] || null,
+  }));
+}
+// A line in the policy History. Never fails the request it describes.
+async function cancelRequestNote(sale, userId, note) {
+  const { error } = await supabaseAdmin.from('support_notes').insert({
+    sale_id: sale.id, kind: 'comment', agent_id: userId, note: note.slice(0, 2000),
+    client_name: sale.client_name, customer_name: sale.customer_name,
+    reference_no: sale.policy_number || sale.reference_no,
+  });
+  if (error) logger.warn('SUPPORT', `cancel-request history line not written for ${sale.id}: ${error.message}`);
+}
+
 router.post('/policies/:saleId/cancel', gate(async (req, res, access) => {
-  if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can cancel a policy here' });
+  if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can ask for a policy to be cancelled here' });
   if (!safeUuid(req.params.saleId)) return res.status(404).json({ error: 'Policy not found' });
   const date = String(req.body?.cancellation_date || '').trim();
   const reasonKey = String(req.body?.cancellation_reason_key || '').trim();
   const note = String(req.body?.note || '').trim().slice(0, 2000);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Pick the cancellation date' });
   if (date > todayEt()) return res.status(400).json({ error: 'The cancellation date cannot be in the future' });
-  if (!(await cancelReasons()).some(r => r.key === reasonKey)) return res.status(400).json({ error: 'Pick the cancellation reason' });
+  const reason = (await cancelReasons()).find(r => r.key === reasonKey);
+  if (!reason) return res.status(400).json({ error: 'Pick the cancellation reason' });
 
   const { data: sale } = await supabaseAdmin.from('sales')
-    .select('id, client_name, status, sale_date').eq('id', req.params.saleId).maybeSingle();
+    .select('id, client_name, customer_name, reference_no, policy_number, status, sale_date').eq('id', req.params.saleId).maybeSingle();
   if (!mayTouchSale(sale, access)) return res.status(404).json({ error: 'Policy not found' });
   if (sale.status !== 'closed_won') return res.status(409).json({ error: 'Only an active policy can be cancelled here', code: 'NOT_ACTIVE' });
   if (sale.sale_date && date < String(sale.sale_date).slice(0, 10)) {
     return res.status(400).json({ error: 'The cancellation date cannot be before the policy date' });
   }
 
-  const out = await require('./sales').complianceUpdateSale({
-    id: sale.id, userId: req.user.id, historyRole: access.role, editorLabel: 'Support',
-    body: {
-      status: 'cancelled', cancellation_date: date, cancellation_reason_key: reasonKey,
-      reason: note ? `Support: ${note}` : 'Cancelled by the support desk',
-    },
+  const { data: row, error } = await supabaseAdmin.from('support_cancel_requests').insert({
+    sale_id: sale.id, client_name: sale.client_name, customer_name: sale.customer_name,
+    reference_no: sale.policy_number || sale.reference_no,
+    cancellation_date: date, cancellation_reason_key: reasonKey, note: note || null,
+    requested_by: req.user.id,
+  }).select(CANCEL_REQ_COLS).single();
+  if (error) {
+    // uq_support_cancel_pending: one request waiting per policy.
+    if (error.code === '23505') return res.status(409).json({ error: 'A cancellation request for this policy is already waiting for compliance', code: 'ALREADY_REQUESTED' });
+    return res.status(500).json({ error: error.message });
+  }
+  await cancelRequestNote(sale, req.user.id,
+    `Cancellation requested (${date}, ${reason.label}). Waiting for compliance.${note ? ` ${note}` : ''}`);
+  try {
+    const me = (await namesOf([req.user.id]))[req.user.id] || 'A support agent';
+    const ids = (await notifications.complianceIds()).filter(id => id !== req.user.id);
+    if (ids.length) {
+      await notifications.notifyUsers(ids, {
+        companyId: req.user.company_id, type: 'support_cancel_request',
+        title: 'Support asks to cancel a policy',
+        message: `${me} asks to cancel ${sale.customer_name || 'a customer'} (${reason.label}). Approve or reject it in the Review Queue.`.slice(0, 400),
+        data: { request_id: row.id, sale_id: sale.id },
+      });
+    }
+  } catch (e) { logger.warn('SUPPORT', `cancel-request notify failed: ${e.message}`); }
+  logger.info('SUPPORT', `cancel request ${row.id} for policy ${sale.id} (${date}, ${reasonKey}) by ${req.user.id}`);
+  // `policy` keeps the old shape (status unchanged) for a tab on the previous build.
+  res.json({ requested: true, request: row, policy: { id: sale.id, status: sale.status } });
+}));
+
+// ── GET /support/cancel-requests -- what support asked compliance to cancel ──
+// status = pending (default) | approved | rejected | all. Client-scoped like
+// every other list. `counts` feeds the compliance KPI tiles.
+router.get('/cancel-requests', gate(async (req, res, access) => {
+  const status = ['pending', 'approved', 'rejected', 'all'].includes(req.query.status) ? req.query.status : 'pending';
+  const scoped = (q) => {
+    if (access.clients === null) return q;
+    if (!access.clients.length) return q.eq('id', '00000000-0000-0000-0000-000000000000');
+    return q.in('client_name', access.clients);
+  };
+  let q = scoped(supabaseAdmin.from('support_cancel_requests').select(CANCEL_REQ_COLS))
+    .order('requested_at', { ascending: false }).limit(300);
+  if (status !== 'all') q = q.eq('status', status);
+  const head = (st) => scoped(supabaseAdmin.from('support_cancel_requests').select('id', { count: 'exact', head: true })).eq('status', st);
+  const [{ data, error }, p, a, r] = await Promise.all([q, head('pending'), head('approved'), head('rejected')]);
+  if (error) return res.status(500).json({ error: error.message });
+  const rows = data || [];
+  const saleBy = {};
+  const saleIds = [...new Set(rows.map(x => x.sale_id).filter(Boolean))];
+  for (let i = 0; i < saleIds.length; i += 100) {
+    const { data: ss } = await supabaseAdmin.from('sales')
+      .select('id, status, sale_date, customer_phone, plan, monthly_payment').in('id', saleIds.slice(i, i + 100));
+    (ss || []).forEach(x => { saleBy[x.id] = x; });
+  }
+  res.json({
+    status, can_decide: mayDecideCancel(access),
+    counts: { pending: p.count || 0, approved: a.count || 0, rejected: r.count || 0 },
+    requests: (await decorateCancelRequests(rows)).map(x => ({ ...x, sale: saleBy[x.sale_id] || null })),
   });
-  if (out.code !== 200) return res.status(out.code).json(out.json);
-  logger.info('SUPPORT', `policy ${sale.id} cancelled (${date}, ${reasonKey}) by ${req.user.id}`);
-  const u = out.json.sale;
-  res.json({ policy: { id: u.id, status: u.status, cancellation_date: u.cancellation_date, cancellation_reason_key: u.cancellation_reason_key } });
+}));
+
+// ── POST /support/cancel-requests/:id/decide { decision, note } ─────────────
+// decision = approve | reject. Compliance and superadmin only. Approve runs
+// compliance's own update AS THE REVIEWER; reject needs a note for the agent.
+router.post('/cancel-requests/:id/decide', gate(async (req, res, access) => {
+  if (!mayDecideCancel(access)) return res.status(403).json({ error: 'Only compliance can decide a cancellation request' });
+  if (!safeUuid(req.params.id)) return res.status(404).json({ error: 'Request not found' });
+  const decision = String(req.body?.decision || '');
+  const note = String(req.body?.note || '').trim().slice(0, 2000);
+  if (!['approve', 'reject'].includes(decision)) return res.status(400).json({ error: 'Pick approve or reject' });
+  if (decision === 'reject' && note.length < 3) return res.status(400).json({ error: 'Write why the request is rejected' });
+
+  const { data: reqRow } = await supabaseAdmin.from('support_cancel_requests').select(CANCEL_REQ_COLS).eq('id', req.params.id).maybeSingle();
+  if (!reqRow) return res.status(404).json({ error: 'Request not found' });
+  if (reqRow.status !== 'pending') return res.status(409).json({ error: 'This request has already been decided', code: 'ALREADY_DECIDED' });
+  const { data: sale } = reqRow.sale_id
+    ? await supabaseAdmin.from('sales').select('id, client_name, customer_name, reference_no, policy_number, status').eq('id', reqRow.sale_id).maybeSingle()
+    : { data: null };
+  if (decision === 'approve') {
+    if (!sale) return res.status(409).json({ error: 'The policy no longer exists. Reject the request.', code: 'NO_SALE' });
+    if (sale.status !== 'closed_won') return res.status(409).json({ error: 'The policy is no longer active. Reject the request.', code: 'NOT_ACTIVE' });
+  }
+
+  // Claim first, so two reviewers cannot both act on one request.
+  const now = new Date().toISOString();
+  const next = decision === 'approve' ? 'approved' : 'rejected';
+  const { data: claimed, error: claimErr } = await supabaseAdmin.from('support_cancel_requests')
+    .update({ status: next, decided_by: req.user.id, decided_at: now, decision_note: note || null })
+    .eq('id', reqRow.id).eq('status', 'pending').select(CANCEL_REQ_COLS);
+  if (claimErr) return res.status(500).json({ error: claimErr.message });
+  if (!claimed || !claimed.length) return res.status(409).json({ error: 'This request has already been decided', code: 'ALREADY_DECIDED' });
+
+  const agentName = (await namesOf([reqRow.requested_by]))[reqRow.requested_by] || 'support';
+  if (decision === 'approve') {
+    const out = await require('./sales').complianceUpdateSale({
+      id: sale.id, userId: req.user.id, historyRole: access.role, editorLabel: 'Compliance',
+      body: {
+        status: 'cancelled', cancellation_date: reqRow.cancellation_date, cancellation_reason_key: reqRow.cancellation_reason_key,
+        reason: `Requested by support (${agentName})${reqRow.note ? `: ${reqRow.note}` : ''}${note ? ` | Compliance: ${note}` : ''}`,
+      },
+    });
+    if (out.code !== 200) {
+      // The sale was not changed: the request goes back to waiting.
+      await supabaseAdmin.from('support_cancel_requests')
+        .update({ status: 'pending', decided_by: null, decided_at: null, decision_note: null }).eq('id', reqRow.id);
+      return res.status(out.code).json(out.json);
+    }
+  }
+  if (sale) {
+    await cancelRequestNote(sale, req.user.id,
+      `Cancellation request ${next} by compliance.${note ? ` ${note}` : ''}`);
+  }
+  try {
+    if (reqRow.requested_by !== req.user.id) {
+      const me = (await namesOf([req.user.id]))[req.user.id] || 'Compliance';
+      await notifications.notifyUsers([reqRow.requested_by], {
+        companyId: req.user.company_id, type: 'support_cancel_decided',
+        title: decision === 'approve' ? 'Cancellation approved' : 'Cancellation rejected',
+        message: `${me} ${next} your request to cancel ${reqRow.customer_name || 'a customer'}${note ? `: ${note}` : '.'}`.slice(0, 400),
+        data: { request_id: reqRow.id, sale_id: reqRow.sale_id },
+      });
+    }
+  } catch (e) { logger.warn('SUPPORT', `cancel-decision notify failed: ${e.message}`); }
+  logger.info('SUPPORT', `cancel request ${reqRow.id} ${next} by ${req.user.id}`);
+  res.json({ request: (await decorateCancelRequests(claimed))[0] });
+}));
+
+// ── "Payment charged by support" (mig 373) ──────────────────────────────────
+// One mark per policy, ticked by the agent who charged the customer's payment.
+// POST /support/first-monthly/:saleId/charged { charged: true|false }.
+// Unticking keeps the row (charged=false). Never touches the sale.
+async function chargedMap(saleIds) {
+  const out = {};
+  const ids = [...new Set((saleIds || []).filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await supabaseAdmin.from('support_payment_charged')
+      .select('sale_id, updated_by, updated_at').eq('charged', true).in('sale_id', ids.slice(i, i + 200));
+    if (error) return out;                    // backend ahead of 373: nobody is marked
+    (data || []).forEach(x => { out[x.sale_id] = x; });
+  }
+  const names = await namesOf(Object.values(out).map(x => x.updated_by));
+  Object.values(out).forEach(x => { x.by_name = names[x.updated_by] || null; });
+  return out;
+}
+const chargedOut = (c) => (c ? { by: c.updated_by, by_name: c.by_name || null, at: c.updated_at } : null);
+
+router.post('/first-monthly/:saleId/charged', gate(async (req, res, access) => {
+  if (!access.canWork) return res.status(403).json({ error: 'Only a support agent can mark a payment as charged' });
+  if (!safeUuid(req.params.saleId)) return res.status(404).json({ error: 'Policy not found' });
+  if (typeof req.body?.charged !== 'boolean') return res.status(400).json({ error: 'Say whether the payment was charged' });
+  const charged = req.body.charged;
+  const { data: sale } = await supabaseAdmin.from('sales')
+    .select('id, client_name, customer_name, reference_no, policy_number').eq('id', req.params.saleId).maybeSingle();
+  if (!mayTouchSale(sale, access)) return res.status(404).json({ error: 'Policy not found' });
+  const { data: before } = await supabaseAdmin.from('support_payment_charged').select('charged').eq('sale_id', sale.id).maybeSingle();
+  if (!!before?.charged === charged) return res.json({ charged, unchanged: true });
+  const now = new Date().toISOString();
+  const { error } = await supabaseAdmin.from('support_payment_charged').upsert({
+    sale_id: sale.id, charged, client_name: sale.client_name, updated_by: req.user.id, updated_at: now,
+  }, { onConflict: 'sale_id' });
+  if (error) return res.status(500).json({ error: error.message });
+  await cancelRequestNote(sale, req.user.id,
+    charged ? 'Payment charged by support.' : 'Payment charged by support: mark removed.');
+  const me = (await namesOf([req.user.id]))[req.user.id] || null;
+  res.json({ charged, payment_charged: charged ? { by: req.user.id, by_name: me, at: now } : null });
 }));
 
 // ── POST /support/policies/:saleId/monthly-date -- move the first monthly ───
@@ -1239,7 +1439,7 @@ router.put('/first-monthly/setup', gate(async (req, res, access) => {
 // keeps the working window -- first monthly dates from a week ago to a week
 // ahead -- so it and the daily reminder count the same customers (an old policy
 // with no status yet is "due" for ever and would bury today's calls).
-const FM_VIEWS = ['due', 'approved', 'declined', 'other', 'all'];
+const FM_VIEWS = ['due', 'approved', 'declined', 'other', 'charged', 'all'];
 router.get('/first-monthly', gate(async (req, res, access) => {
   const today = todayEt();
   const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
@@ -1283,6 +1483,12 @@ router.get('/first-monthly', gate(async (req, res, access) => {
       r.last_follow_up = n?.last_follow_up ? { ...n.last_follow_up, agent_name: noteNames[n.last_follow_up.agent_id] || null } : null;
     });
   }
+  // "Payment charged by support" (mig 373): its own tab, whatever the status.
+  {
+    const chargedBy = await chargedMap(rows.map(r => r.id));
+    rows.forEach(r => { r.payment_charged = chargedOut(chargedBy[r.id]); });
+  }
+  const chargedRows = rows.filter(r => r.payment_charged);
   const due = rows.filter(r => r.needs_action
     && (byPolicy || (String(r.monthly_date) >= dueFrom && String(r.monthly_date) <= dueTo)));
   const inGroup = (g) => rows.filter(r => r.group === g);
@@ -1292,8 +1498,8 @@ router.get('/first-monthly', gate(async (req, res, access) => {
     window: { date_from: from, date_to: to, by: byPolicy ? 'policy' : 'monthly' },
     today, view, follow_ups: followUps,
     total: rows.length, due_count: due.length,
-    counts: { due: due.length, approved: inGroup('approved').length, declined: inGroup('declined').length, other: inGroup('other').length, all: rows.length },
-    policies: view === 'due' ? due : view === 'all' ? rows : inGroup(view),
+    counts: { due: due.length, approved: inGroup('approved').length, declined: inGroup('declined').length, other: inGroup('other').length, charged: chargedRows.length, all: rows.length },
+    policies: view === 'due' ? due : view === 'all' ? rows : view === 'charged' ? chargedRows : inGroup(view),
   });
 }));
 

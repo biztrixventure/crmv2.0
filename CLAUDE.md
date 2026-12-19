@@ -2463,3 +2463,34 @@ No migration, browser only (`daysInfo()` in `FirstMonthly.jsx`).
 - "Cancelled" (`refund_request`) and "Other" count nothing. Sorts, filters,
   and is a CSV column.
 - NOT clicked through in a browser.
+
+### Support asks, compliance cancels; "payment charged by support" (mig 373, applied 2026-12-20)
+**This REVERSES "THE ONE PLACE THE DESK CHANGES A SALE" (mig 365).** A support
+agent no longer cancels a policy.
+- `POST /support/policies/:saleId/cancel` (same path, same body) now files a row
+  in `support_cancel_requests` (one PENDING per sale, `uq_support_cancel_pending`,
+  409 `ALREADY_REQUESTED`) and notifies compliance (`support_cancel_request`).
+  The sale is untouched.
+- `GET /support/cancel-requests?status=` (+ `counts`) and
+  `POST /support/cancel-requests/:id/decide { decision, note }`: compliance_manager
+  / superadmin only. Approve claims the request first, then runs
+  `complianceUpdateSale` **as the reviewer** (so edit_history and the timeline
+  name the compliance person); a failed update puts the request back to pending.
+  Reject needs a note. The agent is notified (`support_cancel_decided`). Both
+  steps write a `support_notes` comment, so they show in the policy History.
+- Compliance UI: `components/Compliance/SupportCancelRequests.jsx` at the top of
+  the Review Queue: three KPI tiles (waiting / approved / rejected) that are
+  also the filter, and Approve / Reject. Hidden while no request has ever been made.
+- Desk UI: the button reads **Request Cancel**; the policy screen says a request
+  is waiting / was rejected (`cancel_request` on `GET /support/policies/:id`).
+- **Payment charged by support** = `support_payment_charged` (one row per sale,
+  `charged` bool; unticking keeps the row). `POST /support/first-monthly/:saleId/charged
+  { charged }`. A checkbox column on First Monthly and a field on the policy
+  screen; tab **Charged by support** (`view=charged`, `counts.charged`); a
+  "Payment charged" column on the case lists (Saved included). `chargedMap()` is
+  the one reader.
+- **Compliance Sales "Payment (Support)" column**: `support_payment` on each row
+  of `GET /compliance/sales` = `Y` only when the latest retention case is SAVED
+  and the charged mark is on; otherwise `N`. Display only (not sortable, not in
+  the export).
+- NOT clicked through in a browser; no request or mark was written by the build.

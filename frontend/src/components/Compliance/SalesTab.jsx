@@ -874,6 +874,9 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                   <TqTh tq={tq} col="dialer_box" options={dialerOptions}>Dialer</TqTh>
                   <TqTh tq={tq} col="sale_date">Sale Date</TqTh>
                   <TqTh tq={tq} col="status_updated">Status Updated</TqTh>
+                  {/* Y = the support desk saved the policy AND charged the
+                      payment (mig 373). Everything else is N. */}
+                  <Th>Payment (Support)</Th>
                   {isPostDate && <Th>Charge Date</Th>}
                   {isSuperadmin && <Th>DP Status</Th>}
                   {isSuperadmin && <Th>Payout Status</Th>}
@@ -986,6 +989,11 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                       {/* When the status was last changed (approve, cancel, …). */}
                       <td className="px-3 py-1.5 text-xs whitespace-nowrap" style={{ color: statusUpdatedAt(s) ? 'var(--color-text-secondary)' : 'var(--color-text-tertiary)' }}>
                         {(() => { const d = statusUpdatedAt(s); return d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—'; })()}
+                      </td>
+                      <td className="px-3 py-1.5 text-xs font-bold text-center"
+                        title={s.support_payment === 'Y' ? 'Saved by support and payment charged by support' : 'Not saved with a payment charged by support'}
+                        style={{ color: s.support_payment === 'Y' ? '#047857' : 'var(--color-text-tertiary)' }}>
+                        {s.support_payment === 'Y' ? 'Y' : 'N'}
                       </td>
                       {isPostDate && (
                         <td className="px-3 py-1.5 text-xs font-semibold" style={{ color: s.charge_at ? '#b45309' : 'var(--color-text-tertiary)' }}>
@@ -1102,7 +1110,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                     </tr>
                     {expanded === s.id && Array.isArray(s.edit_history) && (
                       <tr key={`${s.id}-hist`} style={{ backgroundColor: 'var(--color-bg-secondary)' }}>
-                        <td colSpan={(isPostDate ? 12 : 11) + (isSuperadmin ? 3 : 0)} className="px-5 py-3">
+                        <td colSpan={(isPostDate ? 13 : 12) + (isSuperadmin ? 3 : 0)} className="px-5 py-3">
                           <p className="text-xs font-bold mb-2" style={{ color: 'var(--color-text-secondary)' }}>Audit Trail</p>
                           <div className="space-y-1">
                             {s.edit_history.map((h, i) => (
