@@ -242,7 +242,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
   const [payoutStatuses, setPayoutStatuses]       = useState([]);
   // Support desk: Saved / Not Saved / In Progress (everyone on this tab).
   const [supportStatuses, setSupportStatuses]     = useState([]);
-  // Payment (Support): '' = all, 'Y' = saved + payment charged by support, 'N' = the rest.
+  // Payment (Support): '' = all, 'Y' = payment charged by support, 'N' = the rest.
   const [supportPayment, setSupportPayment]       = useState('');
   const [payoutConfirmeds, setPayoutConfirmeds]   = useState([]);
   const [payoutKpis, setPayoutKpis]           = useState(null);
@@ -662,9 +662,9 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
             <MultiFilterSelect value={supportStatuses} onChange={v => { setSupportStatuses(v); setPage(1); }}
               options={SUPPORT_STATUSES.map(k => ({ value: k, label: SUPPORT_LABEL[k] }))}
               placeholder="All support" title="Filter by the support desk's result (Saved / Not Saved). While this is on, the date range is the day support saved / closed the policy, not the sale date." />
-            {/* Payment (Support): Y = saved by support and payment charged by support. */}
+            {/* Payment (Support): Y = payment charged by support. */}
             <FilterSelect value={supportPayment} onChange={e => { setSupportPayment(e.target.value); setPage(1); }}
-              title="Filter by the Payment (Support) column. Y = saved by support and payment charged by support. While Y is picked, the sale-date range is not applied.">
+              title="Filter by the Payment (Support) column. Y = payment charged by support. While Y is picked, the sale-date range is not applied.">
               <option value="">Payment: all</option>
               <option value="Y">Payment: Y</option>
               <option value="N">Payment: N</option>
@@ -885,8 +885,8 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                   <TqTh tq={tq} col="dialer_box" options={dialerOptions}>Dialer</TqTh>
                   <TqTh tq={tq} col="sale_date">Sale Date</TqTh>
                   <TqTh tq={tq} col="status_updated">Status Updated</TqTh>
-                  {/* Y = the support desk saved the policy AND charged the
-                      payment (mig 373). Everything else is N. */}
+                  {/* Y = the support desk marked the payment as charged; not the
+                      retention result (mig 373). Everything else is N. */}
                   <Th>Payment (Support)</Th>
                   {isPostDate && <Th>Charge Date</Th>}
                   {isSuperadmin && <Th>DP Status</Th>}
@@ -1002,7 +1002,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                         {(() => { const d = statusUpdatedAt(s); return d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—'; })()}
                       </td>
                       <td className="px-3 py-1.5 text-xs font-bold text-center"
-                        title={s.support_payment === 'Y' ? 'Saved by support and payment charged by support' : 'Not saved with a payment charged by support'}
+                        title={s.support_payment === 'Y' ? 'Payment charged by support' : 'Payment not charged by support'}
                         style={{ color: s.support_payment === 'Y' ? '#047857' : 'var(--color-text-tertiary)' }}>
                         {s.support_payment === 'Y' ? 'Y' : 'N'}
                       </td>

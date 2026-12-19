@@ -98,7 +98,7 @@ export const DATASETS = {
       // so a spreadsheet filter on the column behaves like the on-screen pill.
       { key: 'paid_to_closer',  label: 'Paid to Closer',  get: s => (s.paid_to_closer  ? 'Yes' : 'No') },
       { key: 'paid_to_partner', label: 'Paid to Partner', get: s => (s.paid_to_partner ? 'Yes' : 'No') },
-      // Payment (Support), mig 373: Y = saved by support and payment charged
+      // Payment (Support), mig 373: Y = payment charged
       // by support; N = everything else. Sent by GET /compliance/sales.
       { key: 'support_payment', label: 'Payment (Support)', get: s => (s.support_payment === 'Y' ? 'Y' : 'N') },
     ],

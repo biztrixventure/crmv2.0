@@ -965,8 +965,8 @@ router.get('/sales', asyncHandler(async (req, res) => {
     payout_status, payout_confirmed,
     // The support desk's work on a policy: in_progress / saved / lost (comma list).
     support_status,
-    // Payment (Support) column: 'Y' = saved by support AND payment charged by
-    // support (mig 373); 'N' = everything else. Absent = no filter.
+    // Payment (Support) column: 'Y' = payment charged by support (mig 373);
+    // 'N' = everything else. Absent = no filter.
     support_payment,
     // Paid to closer / Paid to Partner (mig 246/249) — plain booleans, the
     // Payout section's two count tiles double as filters: 'true' narrows the
@@ -1064,8 +1064,8 @@ router.get('/sales', asyncHandler(async (req, res) => {
   // EXCEPT under the support filter: there the range means WHEN THE SUPPORT
   // DESK SAVED / LOST the policy (below). A policy saved this month was sold
   // months ago, so "This month" by sale date showed 4 of 18 saved policies.
-  // The Payment = Y list is the same case: a policy saved and charged this
-  // month was usually sold months ago, so the sale-date range is not applied.
+  // The Payment = Y list is the same case: a policy charged this month was
+  // usually sold earlier, so the sale-date range is not applied.
   const paymentFilter = ['Y', 'N'].includes(String(support_payment || '').toUpperCase())
     ? String(support_payment).toUpperCase() : '';
   if (!supportStatusList.length && paymentFilter !== 'Y') {
@@ -1095,21 +1095,15 @@ router.get('/sales', asyncHandler(async (req, res) => {
     query = ids.length ? query.in('id', ids) : query.eq('id', '00000000-0000-0000-0000-000000000000');
   }
   // Payment (Support) filter. The Y set is small (ticked by hand), so it is
-  // resolved to sale ids: charged mark ON and the LATEST case saved -- the
-  // same rule the column prints.
+  // resolved to sale ids: the charged mark is ON -- the same rule the column
+  // prints. It does NOT need a saved retention case (2026-12-20): 202 of the
+  // 227 policies support had ticked were first-monthly charges with no case at
+  // all, so "saved AND charged" showed 19 of them.
   if (paymentFilter) {
     const { data: ch, error: chErr } = await supabaseAdmin.from('support_payment_charged')
       .select('sale_id').eq('charged', true).limit(SUPPORT_FILTER_MAX);
     if (chErr) return res.status(500).json({ error: chErr.message });
-    const chargedIds = (ch || []).map(x => x.sale_id);
-    const latest = {};
-    for (let i = 0; i < chargedIds.length; i += 200) {
-      const { data: cs } = await supabaseAdmin.from('retention_cases')
-        .select('sale_id, status, updated_at').in('sale_id', chargedIds.slice(i, i + 200))
-        .order('updated_at', { ascending: true });
-      (cs || []).forEach(c => { if (SUPPORT_CASE_KEY[c.status]) latest[c.sale_id] = c.status; });
-    }
-    const yIds = chargedIds.filter(id => latest[id] === 'saved');
+    const yIds = (ch || []).map(x => x.sale_id);
     if (paymentFilter === 'Y') {
       query = yIds.length ? query.in('id', yIds) : query.eq('id', '00000000-0000-0000-0000-000000000000');
     } else if (yIds.length) {
@@ -1186,8 +1180,8 @@ router.get('/sales', asyncHandler(async (req, res) => {
         const { data: ps } = await supabaseAdmin.from('user_profiles').select('user_id, first_name, last_name').in('user_id', agentIds);
         (ps || []).forEach(p => { names[p.user_id] = [p.first_name, p.last_name].filter(Boolean).join(' '); });
       }
-      // Payment column (mig 373): Y = the desk SAVED the policy AND an agent
-      // ticked "payment charged by support". Everything else is N.
+      // Payment column (mig 373): Y = an agent ticked "payment charged by
+      // support", whether or not the policy has a retention case. Else N.
       const charged = new Set();
       {
         const { data: ch } = await supabaseAdmin.from('support_payment_charged')
@@ -1197,7 +1191,7 @@ router.get('/sales', asyncHandler(async (req, res) => {
       for (const s of enriched) {
         const c = bySale[s.id];
         if (c) s.support_case = { status: SUPPORT_CASE_KEY[c.status], agent_name: names[c.agent_id] || null, updated_at: c.updated_at };
-        s.support_payment = c && c.status === 'saved' && charged.has(s.id) ? 'Y' : 'N';
+        s.support_payment = charged.has(s.id) ? 'Y' : 'N';
       }
     }
   } catch (_) { /* no badge, list still answers */ }

@@ -2490,7 +2490,9 @@ agent no longer cancels a policy.
   "Payment charged" column on the case lists (Saved included). `chargedMap()` is
   the one reader.
 - **Compliance Sales "Payment (Support)" column**: `support_payment` on each row
-  of `GET /compliance/sales` = `Y` only when the latest retention case is SAVED
-  and the charged mark is on; otherwise `N`. Display only (not sortable, not in
-  the export).
+  of `GET /compliance/sales` = `Y` when the charged mark is on, else `N`. It
+  does NOT need a saved retention case (changed 2026-12-20: 202 of the 227
+  ticked policies were first-monthly charges with no case, so the first rule
+  showed 19). Filter `support_payment=Y|N` (sale-date range skipped under Y)
+  and an export column (`COLUMN_DEPS.sales.support_payment`).
 - NOT clicked through in a browser; no request or mark was written by the build.
