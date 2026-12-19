@@ -57,7 +57,7 @@ const EXPORT_AREAS = [
 // An export names its DATASET; several datasets belong to one switch.
 const AREA_OF_DATASET = {
   company_reports: 'reports', support_retention: 'support',
-  payouts: 'sales', callback_audit: 'callbacks', queue: 'sales',
+  payouts: 'sales', client_invoices: 'sales', callback_audit: 'callbacks', queue: 'sales',
   users: 'company_data', company_members: 'company_data', customer: 'customer_profile',
 };
 // Is this dataset switched off in a resolved export config?

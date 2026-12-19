@@ -38,6 +38,7 @@ const NAV_SECTIONS = [
       { id: 'quota_report',  label: 'Team Performance', icon: Target     },
       { id: 'company-reports', label: 'Company Reports', icon: BarChart3 },
       { id: 'support-reports', label: 'Support Reports', icon: Headset },
+      { id: 'client-invoices', label: 'Client Invoices', icon: FileText },
       { id: 'user-control',  label: 'User Control',    icon: UserCircle },
       { id: 'clients-plans', label: 'Clients & Plans', icon: Tag        },
       { id: 'forms',         label: 'Form Builder',    icon: FileText   },

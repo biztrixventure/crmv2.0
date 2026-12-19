@@ -564,6 +564,8 @@ app.use('/api/sales', authMiddleware, readonlyGuard, egressAudit, readonlyDataGu
 // Payouts — superadmin only (enforced inside the router); readonlyGuard still
 // blocks the PATCH for a readonly_admin, matching every other admin surface.
 app.use('/api/payouts', authMiddleware, readonlyGuard, payoutsRoutes);
+// Client Invoices report (mig 374): superadmin only, gated in the router.
+app.use('/api/client-invoices', authMiddleware, readonlyGuard, require('./routes/clientInvoices'));
 app.use('/api/hrms-sync', authMiddleware, readonlyGuard, hrmsSyncRoutes);
 // Connections admin (superadmin only, gate inside) + the HR / QA app URLs.
 app.use('/api/connections', authMiddleware, readonlyGuard, connectionsRoutes);

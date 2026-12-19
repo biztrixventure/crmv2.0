@@ -2496,3 +2496,30 @@ agent no longer cancels a policy.
   showed 19). Filter `support_payment=Y|N` (sale-date range skipped under Y)
   and an export column (`COLUMN_DEPS.sales.support_payment`).
 - NOT clicked through in a browser; no request or mark was written by the build.
+
+### Client Invoices -- superadmin report (mig 374, applied 2026-12-20)
+Admin -> **Client Invoices** (`components/Admin/ClientInvoices.jsx`, API
+`/api/client-invoices`, `routes/clientInvoices.js`). SUPERADMIN ONLY: the router
+tests `isSuperAdmin`, the nav row and the renderer test `role === 'superadmin'`.
+It is separate from the partner payout export (compliance Sales).
+- **The list is not stored.** A policy is on it when its 1st Monthly Status is
+  Approved (`first_monthly_steps` final in `PAID_KEYS`) AND support marked the
+  payment charged (`support_payment_charged`, mig 373). 227 rows on the day.
+- **Charged Date** = the day the status became Approved (`done_at`, US Eastern).
+  For a status written by an uploaded report that is the upload day.
+- Columns: Policy Date, Charged Date, CLI, CX Name, Client Name, DP Amount,
+  Discount, Fronter, Closer, Company, Policy Number, Reference #, Invoice Sent,
+  Invoice Date. One catalog (`COLS`) feeds the table, the sort and the CSV.
+- **Discount** = `form_data->>clientdiscount` (form field "Offered Discount",
+  added 2026-12-17; 21 sales carried it, none of the 227, so the column opened
+  blank). A renamed field needs the key changed in the route.
+- The server sends every row; search, the four pickers, invoice sent / not sent
+  and the three date ranges (charged, policy, invoice) filter in the browser, so
+  the export is exactly what is shown. CSV goes through
+  `auditedCSV('client_invoices', ...)` (egress log).
+- **The only write is the invoice mark**: `client_invoice_marks` (one row per
+  sale: `invoice_sent`, `invoice_date`). `POST /client-invoices/mark
+  { sale_ids, invoice_sent, invoice_date }` serves one policy and a bulk tick
+  alike; ids not on the report are skipped. Sent with no date = today (ET);
+  not sent clears the date. It never changes a sale.
+- NOT clicked through in a browser; no mark was written by the build.

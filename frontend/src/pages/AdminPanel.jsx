@@ -65,6 +65,7 @@ import { Loading } from "../components/UI/kit";
 import AdminHub from "../components/Admin/Layout/AdminHub";
 import CompanyReports from "../components/Reports/CompanyReports";
 import SupportReports from "../components/Support/SupportReports";
+import ClientInvoices from "../components/Admin/ClientInvoices";
 import { resolveHub, HUB_MEMBER_IDS, ADMIN_HUBS } from "../config/adminHubs";
 
 // ============================================================================
@@ -183,6 +184,8 @@ const AdminPanel = () => {
     // Support / retention desk (mig 356): approvals, agent reports, call log,
     // and which clients each support agent works.
     ...(isSAorRO                                       ? [{ id: "support-reports", label: "Support Reports"     }] : []),
+    // Client Invoices (mig 374): superadmin only -- the server refuses anyone else.
+    ...(user?.role === 'superadmin'                    ? [{ id: "client-invoices", label: "Client Invoices"     }] : []),
     ...(isSAorRO && hasPermission('manage_forms')      ? [{ id: "forms",          label: "Form Builder"         }] : []),
     ...(hasPermission('search_sales')                  ? [{ id: "sale-search",    label: "Lead Search"          }] : []),
     ...(isSAorRO                                       ? [{ id: "customer-profiles", label: "Customer Profiles"  }] : []),
@@ -269,6 +272,7 @@ const AdminPanel = () => {
       case 'quota_report':      return <QuotaReport />;
       case 'company-reports':   return <CompanyReports />;
       case 'support-reports':   return <SupportReports />;
+      case 'client-invoices':   return user?.role === 'superadmin' ? <ClientInvoices /> : null;
       case 'sale-search':       return <LeadIntelligence />;
       case 'customer-profiles': return <CustomerProfile />;
       // Its own boundary, like the form builder: without one the lazy chunk
