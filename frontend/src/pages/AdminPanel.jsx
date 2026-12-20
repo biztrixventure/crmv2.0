@@ -134,10 +134,10 @@ const AdminPanel = () => {
   const navFocus = useNavFocus();
   useEffect(() => {
     if (!navFocus) return;
-    const CC_TAB  = { sale: 'sales', transfer: 'transfers', callback: 'callbacks', number: 'numbers', qa: 'qa_admin' };
+    const CC_TAB  = { sale: 'sales', transfer: 'transfers', callback: 'callbacks', number: 'numbers' };
     // The readonly-admin nav id that governs each destination, so a target the
     // SuperAdmin took away from this RO does not become a back door into it.
-    const CC_NAV  = { sale: 'cc-sales', transfer: 'cc-transfers', callback: 'cc-callbacks', number: 'cc-callbacks', qa: 'cc-qa' };
+    const CC_NAV  = { sale: 'cc-sales', transfer: 'cc-transfers', callback: 'cc-callbacks', number: 'cc-callbacks' };
     const ccTab = CC_TAB[navFocus.kind];
     if (ccTab) {
       if (roTabAllowed(CC_NAV[navFocus.kind])) navigate('/compliance', { state: { tab: ccTab } });
@@ -172,7 +172,6 @@ const AdminPanel = () => {
       { id: "cc-callbacks", label: "All Callbacks" },
       // The QA Department shortcut was listed in the sidebar but never here, so
       // the row was filtered out and rendered for nobody.
-      { id: "cc-qa",        label: "QA Department" },
     ] : []),
     ...(isSAorRO                                       ? [{ id: "companies",      label: "Companies"            }] : []),
     ...(isSAorRO                                       ? [{ id: "teams",          label: "Teams"                }] : []),

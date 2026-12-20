@@ -27,8 +27,9 @@ const AdminPanel      = lazyRetry(() => import("./pages/AdminPanel"));
 const StaffShell      = lazyRetry(() => import("./shells/StaffShell"));
 const ManagerShell    = lazyRetry(() => import("./shells/ManagerShell"));
 const ComplianceShell = lazyRetry(() => import("./shells/ComplianceShell"));
-const QAShell         = lazyRetry(() => import("./shells/QAShell"));
-const QA2Shell        = lazyRetry(() => import("./shells/QA2Shell"));
+// QA v1 + v2 are gone (2026-12-20). A QA login lands on a header-only page
+// (chat, mail, bell) that points at the QA app.
+const QAHomeShell     = lazyRetry(() => import("./shells/QAHomeShell"));
 const SupportShell    = lazyRetry(() => import("./shells/SupportShell"));
 const ClientPortal    = lazyRetry(() => import("./pages/ClientPortal"));
 const NotFound        = lazyRetry(() => import("./pages/NotFound"));
@@ -54,7 +55,7 @@ const ProtectedRoute = ({ children, requiredRole = null, requireFlag = null }) =
   // them at least one of those tabs; the shell then shows only what was given,
   // and the server still refuses every write.
   if (requiredRole === 'compliance_manager' && user?.role === 'readonly_admin'
-    && ['cc-sales', 'cc-transfers', 'cc-callbacks', 'cc-qa'].some(id => roTabAllowed(id))) {
+    && ['cc-sales', 'cc-transfers', 'cc-callbacks'].some(id => roTabAllowed(id))) {
     return children;
   }
   if (requireFlag) {
@@ -118,16 +119,12 @@ const AppContent = () => {
             <ProtectedRoute requiredRole="compliance_manager"><ComplianceShell /></ProtectedRoute>
           } />
 
-          {/* QA Department — isolated shell for qa_manager + qa_agent */}
+          {/* QA users: header only (chat, mail, bell) + a link to the QA app. */}
           <Route path="/qa/*" element={
-            <ProtectedRoute requiredRole="qa_agent"><QAShell /></ProtectedRoute>
+            <ProtectedRoute requiredRole="qa_agent"><QAHomeShell /></ProtectedRoute>
           } />
-
-          {/* QA v2 — new, parallel to v1 above during the build-out. Same
-              access rule as /qa (hasRoleAccess already treats qa_agent,
-              qa_manager, and compliance_manager identically for this pair). */}
           <Route path="/qa2/*" element={
-            <ProtectedRoute requiredRole="qa_agent"><QA2Shell /></ProtectedRoute>
+            <ProtectedRoute requiredRole="qa_agent"><QAHomeShell /></ProtectedRoute>
           } />
 
           {/* Support desk — customer retention (support_agent; superadmin may look) */}

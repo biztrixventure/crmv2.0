@@ -975,37 +975,9 @@ router.get('/agent-performance', asyncHandler(async (req, res) => {
   // An agent with no review in the window gets null, never 0 — a manager has to
   // tell "scored badly" from "never reviewed", and on the largest company only
   // 26 of 62 active agents have ever been reviewed.
+  // QA was removed from the CRM (2026-12-20). Nothing is read from qa_reviews
+  // any more, so every agent's qa is null and the screen hides its QA columns.
   const qaByAgent = {};
-  if (companyId) {
-    try {
-      const reviews = await fetchAll(() => {
-        let q = supabaseAdmin.from('qa_reviews')
-          .select('subject_user_id, final_score, total_score, max_score, passed, created_at')
-          .eq('company_id', companyId)
-          .not('subject_user_id', 'is', null)
-          .in('status', ['submitted', 'finalized'])
-          .order('created_at', { ascending: true });
-        if (tFrom) q = q.gte('created_at', tFrom);
-        if (tTo)   q = q.lte('created_at', tTo);
-        return q;
-      });
-      reviews.forEach(r => {
-        // final_score is the post-penalty number the scorecard settled on;
-        // total_score/max_score is the pre-penalty raw. Prefer the former and
-        // fall back rather than dropping a review that carries only the raw.
-        const score = r.final_score != null
-          ? Number(r.final_score)
-          : (Number(r.max_score) > 0 ? (Number(r.total_score) / Number(r.max_score)) * 100 : null);
-        if (score === null || !Number.isFinite(score)) return;
-        const b = qaByAgent[r.subject_user_id] || (qaByAgent[r.subject_user_id] = { sum: 0, n: 0, passed: 0 });
-        b.sum += score; b.n += 1; if (r.passed) b.passed += 1;
-      });
-    } catch (e) {
-      // QA is an optional module — a missing table or renamed column must leave
-      // the scoreboard working, with the QA column simply empty.
-      logger.warn('AGENT_PERF', `QA scores unavailable: ${e.message}`);
-    }
-  }
   const qaOf = (id) => {
     const b = qaByAgent[id];
     if (!b || !b.n) return null;

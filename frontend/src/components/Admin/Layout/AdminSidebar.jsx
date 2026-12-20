@@ -27,7 +27,6 @@ const NAV_SECTIONS = [
     label: 'Cross-Company',
     items: [
       { id: 'cc-sales',     label: 'Records',       icon: DollarSign,     href: '/compliance', state: { tab: 'sales'    } },
-      { id: 'cc-qa',        label: 'QA Department', icon: ClipboardCheck, href: '/compliance', state: { tab: 'qa_admin' } },
     ],
   },
   {

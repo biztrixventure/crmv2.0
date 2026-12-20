@@ -41,7 +41,6 @@ const ScriptManager = lazyScreen(() => import('../components/Admin/ScriptManager
 const FAQManager = lazyScreen(() => import('../components/Admin/FAQManager/FAQManager'));
 const CallQuestionsManager = lazyScreen(() => import('../components/Compliance/CallQuestionsManager'));
 const RecordingReviewTab = lazyScreen(() => import('../components/Compliance/RecordingReviewTab'));
-const QaAdminTab = lazyScreen(() => import('../components/Compliance/QaAdminTab'));
 const DoubleSoldTab = lazyScreen(() => import('../components/Compliance/DoubleSoldTab'));
 const BatchInbox = lazyScreen(() => import('../components/Distribution/BatchInbox'));
 const QuizManager = lazyScreen(() => import('../components/Quiz/QuizManager'));
@@ -80,7 +79,6 @@ const CODE_TABS = [
   { key: 'questions',   label: 'Call Questions',     icon: ClipboardCheck },
   { key: 'dnc',         label: 'DNC Check',          icon: Shield, flag: 'tool_blacklist_lookup' },
   { key: 'card_validator', label: 'Card Validator',  icon: CreditCard, flag: 'tool_card_validator' },
-  { key: 'qa_admin',    label: 'QA Department',      icon: ClipboardCheck, perm: 'manage_qa_department' },
   { key: 'quizzes',     label: 'Quizzes',            icon: ClipboardList },
   { key: 'my_quizzes',  label: 'My Quizzes',         icon: ClipboardList },
   // Training (mig 311). Compliance is who the portal is usually run by -- the
@@ -102,12 +100,12 @@ const TAB_GROUPS = [
   // Batches owns upload → assign → dispositions; Assigned Numbers / Number
   // Assignment are retired from the nav (their keys still render if deep-linked).
   { id: 'numbers',  label: 'Numbers',         icon: Hash,           keys: ['batches', 'numbers'] },
-  { id: 'quality',  label: 'Quality',         icon: Star,           keys: ['reviews', 'qa_admin', 'questions', 'scripts', 'faqs', 'quizzes', 'my_quizzes', 'training'] },
+  { id: 'quality',  label: 'Quality',         icon: Star,           keys: ['reviews', 'questions', 'scripts', 'faqs', 'quizzes', 'my_quizzes', 'training'] },
   { id: 'tools',    label: 'Tools',           icon: Shield,         keys: ['dnc', 'card_validator'] },
 ];
 
 // Compliance tab -> the readonly-admin tick that governs it (config/adminTabs.js).
-const RO_TAB_NAV = { sales: 'cc-sales', transfers: 'cc-transfers', callbacks: 'cc-callbacks', qa_admin: 'cc-qa' };
+const RO_TAB_NAV = { sales: 'cc-sales', transfers: 'cc-transfers', callbacks: 'cc-callbacks' };
 
 const ComplianceShell = () => {
   const { user, logout, updateUser, hasPermission, roTabAllowed } = useAuth();
@@ -226,7 +224,7 @@ const ComplianceShell = () => {
     if (jumpedFor.current === focus.ts) return;
     // batch + qa were missing: this shell has both tabs, so a batch_received or
     // qa_review notification resolved to a kind nobody here consumed.
-    const KIND_TAB = { sale: 'sales', transfer: 'transfers', callback: 'callbacks', number: 'numbers', batch: 'batches', qa: 'qa_admin' };
+    const KIND_TAB = { sale: 'sales', transfer: 'transfers', callback: 'callbacks', number: 'numbers', batch: 'batches' };
     const tab = KIND_TAB[focus.kind];
     // Marked done only once the tab exists: TABS can still be loading on a cold open.
     if (tab && TABS.some(t => t.key === tab)) { jumpedFor.current = focus.ts; setActiveTab(tab); }
@@ -367,7 +365,6 @@ const ComplianceShell = () => {
         {activeTab === 'payments' && <PaymentRemindersPanel />}
         {activeTab === 'dnc' && <ComplianceDncReport />}
         {activeTab === 'card_validator' && <CardValidator />}
-        {activeTab === 'qa_admin' && <QaAdminTab />}
         {activeTab === 'double_sold' && <DoubleSoldTab />}
         {activeTab === 'bulk_status' && <BulkStatusUpdate />}
         {activeTab === 'transfers' && (

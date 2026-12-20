@@ -33,7 +33,6 @@ const { boxNamespace } = require('./accounts');
 // required from a route that is itself required at boot. Same reason the QA2
 // ingest hook requires resolveAgent lazily.
 const handlers = () => require('../../routes/vicidial');
-const qa2Hook = () => require('../../middleware/qa2VicidialIngestHook').qa2IngestHook;
 
 // Canonical call -> the parameter names the ingest handlers read. These names
 // are not an accident: they are the VICIdial Dispo Call URL's token names, so
@@ -180,16 +179,6 @@ async function dispatch(account, ev, { ip } = {}) {
 
   const req = makeReq(account, ev, params, { ip, isXfer });
   const res = makeRes();
-
-  // The QA hook records EVERY ingested call, transfer or not — a non-transfer
-  // dispo is still a real call a QA manager may want to pull up. It wraps
-  // res.json, so it has to be installed before the handler answers.
-  const source = leg === 'fronter' ? 'ingest_fronter' : 'ingest_closer';
-  try {
-    await runMiddleware(qa2Hook()(source), req, res);
-  } catch (e) {
-    logger.warn('DIALER_BRIDGE', `qa2 hook install failed: ${e.message}`);
-  }
 
   let route = 'qa_only';
   if (!qaOnly) {

@@ -2568,3 +2568,42 @@ shells. Shell file sizes: QA2 185 -> 8 KB, Compliance 151 -> 18 KB, Support
 - A new shell tab: `const X = lazyScreen(() => import('...'))`, never a static
   import of a whole screen.
 - NOT clicked through in a browser.
+
+## QA v1 and QA v2 removed from the CRM (2026-12-20, mig 376)
+
+The owner asked for both QA modules to be taken out: QA runs in its own app
+(https://qa.vertexpakistan.com). **Every QA section above this one (QA
+department, QA2 recordings, Unclosed outcomes, scorecards, "a manager reviews
+calls", ...) describes code that no longer exists.** They are kept as history
+of the data still in the database.
+
+- **The QA USERS stay** (9 active `qa_agent` / `qa_manager` logins), so they can
+  chat with the floor. They land on `shells/QAHomeShell.jsx`: the shared
+  `AppHeader` (chat, mail, bell, profile, logout) and one card linking to the
+  QA app (`GET /external-modules` `qa_url`). `/qa/*` and `/qa2/*` both go
+  there; `roleRouting.js` is unchanged.
+- Removed, frontend: `QAShell`, `QA2Shell`, `components/QA`, `components/QA2`,
+  compliance "QA Department" (`QaAdminTab`, admin `cc-qa`), staff "QA Scores",
+  Business Rules -> QA Scores, User Control Center -> QA, the QA view of the
+  manager Reviews panel, QA columns in the manager report exports.
+- Removed, backend: `/api/qa`, `/api/qa2`, `/api/qa-media`, the dialer ingest
+  hook (`qa2VicidialIngestHook`, on `/api/vicidial/*` and in
+  `utils/dialers/bridge.js`), every `utils/qa*.js`, `GET /reviews/qa`, and six
+  scheduler jobs (worklists, recording poller, TRA vendor codes, auto-assign,
+  retention, CRM-day).
+- **The CRM no longer records dialer calls for QA.** That was ~75% of all
+  database time (see the optimisation pass above). Mig 376 DISABLES the last
+  writer, trigger `trg_qa2_transfer_to_tra` on `transfers` (not dropped).
+- **Company Reports and agent performance show no QA.** `canSeeQa()` in
+  `routes/companyReports.js` answers false, so `QA_FIELDS` are stripped for
+  everyone; `stats.js` no longer reads `qa_reviews`. The screens already hide
+  QA columns when no row carries one.
+- **The database is untouched** apart from that trigger: every `qa_*` / `qa2_*`
+  table, function and row is still there, unread. Dropping them (1.3 GB in
+  `qa2_call` alone) is a separate, deliberate step -- back up first.
+- Kept on purpose: the `external_qa` switch and the "QA" link out
+  (`ModuleNavLinks`), the QA permissions in the role catalog, and
+  `qa.live_notify` in `routes/vicidial.js` (off; no row sets it).
+- Bridge route `'qa_only'` still names a dialer event that is not a transfer;
+  it is now simply logged and dropped.
+- NOT clicked through in a browser.

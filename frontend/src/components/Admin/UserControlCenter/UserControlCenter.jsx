@@ -40,7 +40,6 @@ import ProfileVerifyQueue from './ProfileVerifyQueue';
 import GovernanceSection from './GovernanceSection';
 import EgressSection from './EgressSection';
 import ActivitySection from './ActivitySection';
-import QaSection from './QaSection';
 import ClientAccessSection from './ClientAccessSection';
 import PwaSection from './PwaSection';
 import ToolAccessSection from './ToolAccessSection';
@@ -75,7 +74,6 @@ const TABS = [
   { id: 'teams',        label: 'Teams',          icon: Users2,         scope: 'company' },
   { id: 'vicidial',     label: 'VICIdial',       icon: Headphones,     scope: 'user' },
   { id: 'record_views', label: 'Record Views',   icon: LayoutTemplate, scope: 'company' },
-  { id: 'qa',           label: 'QA',             icon: ClipboardCheck, scope: 'company', qaOnly: true },
   // Notification + install overrides. `scope:'user'` — these follow the person
   // across companies, exactly like their push subscriptions do.
   { id: 'pwa',          label: 'Notifications',  icon: Smartphone,     scope: 'user' },
@@ -270,9 +268,6 @@ export default function UserControlCenter() {
               : <NoAssignment />)}
             {tab === 'client_access' && (activeAssignment
               ? <ClientAccessSection account={account} assignment={activeAssignment} />
-              : <NoAssignment />)}
-            {tab === 'qa'           && (activeAssignment
-              ? <QaSection account={account} assignment={activeAssignment} />
               : <NoAssignment />)}
             {tab === 'pwa'          && <PwaSection account={account} />}
             {tab === 'modules'      && <ModulesSection account={account} />}

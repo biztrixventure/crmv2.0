@@ -39,7 +39,7 @@ const { isSuperAdmin, hasPermission, getUserCompanies, getCompanyType } = requir
 const { getConfig, setConfig } = require('../utils/businessConfig');
 const { readonlyAllowedCompanyIds, resolveGovernance } = require('../utils/readonlyGovernance');
 const { shouldHideResellsForUser } = require('../utils/resellPrivacy');
-const { scoresVisibleFor } = require('../utils/qaScoreVisibility');
+// QA was removed from the CRM (2026-12-20): the report never shows QA figures.
 const { safeUuid } = require('../utils/searchSanitize');
 const { todayEt } = require('../utils/etUtils');
 const cache = require('../utils/cache');
@@ -129,9 +129,10 @@ async function canSeeMoney(req, scope, companyId) {
   return !!(await hasPermission(req.user.id, permCompany, 'view_financial_data'));
 }
 
-async function canSeeQa(req) {
-  if (!AGENT_LEVELS.has(req.user.role)) return true;
-  return (await scoresVisibleFor(req)).visible;
+// QA runs in its own app now. The SQL still returns the old qa_* fields;
+// answering false strips them from every report (report.QA_FIELDS).
+async function canSeeQa() {
+  return false;
 }
 
 async function companyNames() {

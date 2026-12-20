@@ -41,7 +41,6 @@ export const ADMIN_TAB_CATALOG = [
   { id: 'cc-callbacks',     label: 'All Callbacks',        group: 'cross_company', roEligible: true,  defaultForRo: true,  gate: null },
   // Both were in the sidebar but missing HERE, so a readonly admin with a
   // chosen tab list could never be given them: the tick box did not exist.
-  { id: 'cc-qa',            label: 'QA Department',        group: 'cross_company', roEligible: true,  defaultForRo: false, gate: null },
 
   // Admin surfaces
   { id: 'companies',        label: 'Companies',            group: 'admin',         roEligible: true,  defaultForRo: true,  gate: null },

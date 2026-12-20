@@ -211,9 +211,10 @@ describe('what a viewer is shown', () => {
     expect(JSON.stringify(r.body)).not.toMatch(/"qa_avg"|"qa_n"/);
   });
 
-  test('a manager sees QA', async () => {
+  // QA was removed from the CRM (2026-12-20): nobody is shown QA figures.
+  test('a manager sees no QA either', async () => {
     const r = await get(MGR_A, `/?company_id=${CO_A}`);
-    expect(r.body.totals.qa_avg).toBe(80);
+    expect(JSON.stringify(r.body)).not.toMatch(/"qa_avg"|"qa_n"/);
   });
 
   test('post-dates stay out of sold', async () => {

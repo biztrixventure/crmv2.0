@@ -152,7 +152,7 @@ const Pager = ({ page, total, onPage }) => {
 const ReviewsPanel = ({ companyId: companyIdProp }) => {
   const companyId = companyIdProp;
 
-  const [tab, setTab] = useState('qa');
+  const [tab, setTab] = useState('ratings');   // the QA view left with QA (2026-12-20)
   const [agentsList, setAgentsList] = useState([]);
 
   // QA view
@@ -242,12 +242,11 @@ const ReviewsPanel = ({ companyId: companyIdProp }) => {
         level="page"
         icon={Star}
         title="Review"
-        subtitle="QA-evaluated calls: the rating QA gave, the call's disposition, and the evaluation behind it."
+        subtitle="Closer ratings and dispositions on transferred calls."
       />
 
       <PillTabs
         items={[
-          { key: 'qa', label: 'QA Evaluations', icon: ShieldCheck },
           { key: 'ratings', label: 'Closer Ratings' },
           { key: 'dispos', label: 'Closer Dispositions' },
         ]}

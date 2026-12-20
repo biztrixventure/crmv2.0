@@ -15,7 +15,6 @@ const PaymentRemindersPanel = lazy(() => import('../Payments/PaymentRemindersPan
 const DncLookupPanel        = lazy(() => import('../Shared/DncLookupPanel'));
 const CardValidator         = lazy(() => import('../Shared/CardValidator'));
 const CustomerLookupPanel   = lazy(() => import('../Shared/CustomerLookupPanel'));
-const MyScoresPanel         = lazy(() => import('../QA2/MyScoresPanel'));
 const QuizManager           = lazy(() => import('../Quiz/QuizManager'));
 const MyQuizzes             = lazy(() => import('../Quiz/MyQuizzes'));
 // Read-only quiz results, for a viewer who oversees quizzes without building
@@ -59,7 +58,6 @@ const CrossRoleContent = ({ section, user }) => {
   if (section === 'dnc')                     return <Suspense fallback={<ToolFallback />}><DncLookupPanel /></Suspense>;
   if (section === 'card_validator')          return <Suspense fallback={<ToolFallback />}><CardValidator /></Suspense>;
   if (section === 'customer_lookup')         return <Suspense fallback={<ToolFallback />}><CustomerLookupPanel /></Suspense>;
-  if (section === 'qa2_scores')              return <Suspense fallback={<ToolFallback />}><MyScoresPanel /></Suspense>;
   // Quiz builders get the manage surface; everyone else who can reach this
   // section gets read-only results. The test mirrors the backend's own
   // canManageQuizzes (permission, plus compliance_manager and superadmin

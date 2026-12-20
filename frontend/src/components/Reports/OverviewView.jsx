@@ -312,7 +312,6 @@ export default function OverviewView({ overview, loading, onOpenCompany, onOpenA
                       <th className={`${th} text-right`}>Stick rate</th>
                       <th className={`${th} text-right`}>{side === 'closer' ? 'Received' : 'Transfers'}</th>
                       <th className={`${th} text-right`}>Conversion</th>
-                      <th className={`${th} text-right`}>QA</th>
                       {money && <th className={`${th} text-right`}>Down payments</th>}
                       {money && <th className={`${th} text-right`}>Monthly book</th>}
                     </tr>
@@ -332,7 +331,6 @@ export default function OverviewView({ overview, loading, onOpenCompany, onOpenA
                         <td className="px-3 py-2 text-right tabular-nums">{formatMetric('pct', a.stick_rate)}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{formatMetric('int', a.transfers)}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{formatMetric('pct', a.conversion)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{formatMetric('pct', a.qa_avg)}</td>
                         {money && <td className="px-3 py-2 text-right tabular-nums">{formatMetric('money', a.dp_sold)}</td>}
                         {money && <td className="px-3 py-2 text-right tabular-nums">{formatMetric('money', a.monthly_active)}</td>}
                       </tr>
