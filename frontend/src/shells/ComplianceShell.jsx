@@ -1,4 +1,6 @@
 ﻿import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+// Tabs and dialogs are fetched when first opened (utils/lazyRetry.js).
+import { lazyScreen, lazyRetry } from '../utils/lazyRetry';
 import { useHistoryTab } from '../hooks/useHistoryTab';
 import { useShellLayout } from '../hooks/useShellLayout';
 import { Shield, Building2, Clock, FileText, ArrowRight, PhoneCall, Star, Hash, CalendarDays, Info, ListChecks, ScrollText, HelpCircle, ClipboardCheck, CreditCard, Headphones, ClipboardList , GraduationCap } from 'lucide-react';
@@ -19,41 +21,41 @@ import { dispositionTabs, isPostDateDispo } from '../utils/dispositions';
 import client from '../api/client';
 import DevCredit from '../components/DevCredit';
 import { CalendarClock, AlertTriangle } from 'lucide-react';
-import PaymentRemindersPanel from '../components/Payments/PaymentRemindersPanel';
-import ComplianceDncReport from '../components/Shared/ComplianceDncReport';
-import CardValidator from '../components/Shared/CardValidator';
+const PaymentRemindersPanel = lazyScreen(() => import('../components/Payments/PaymentRemindersPanel'));
+const ComplianceDncReport = lazyScreen(() => import('../components/Shared/ComplianceDncReport'));
+const CardValidator = lazyScreen(() => import('../components/Shared/CardValidator'));
 import { useFeatureFlags } from '../contexts/FeatureFlagsContext';
 import { useReportAccess } from '../hooks/useReportAccess';
 
-import CompaniesTab        from '../components/Compliance/CompaniesTab';
-import QueueTab            from '../components/Compliance/QueueTab';
-import SalesTab            from '../components/Compliance/SalesTab';
-import TransfersTab        from '../components/Compliance/TransfersTab';
-import CallbacksTab        from '../components/Compliance/CallbacksTab';
-import ReviewsTab          from '../components/Compliance/ReviewsTab';
-import CallbackNumbersTab  from '../components/Compliance/CallbackNumbersTab';
-import BulkStatusUpdate    from '../components/Compliance/BulkStatusUpdate';
-import EventsCalendar      from '../components/Calendar/EventsCalendar';
-import ComplianceInfoModal from '../components/Compliance/ComplianceInfoModal';
-import ScriptManager      from '../components/Admin/ScriptManager/ScriptManager';
-import FAQManager         from '../components/Admin/FAQManager/FAQManager';
-import CallQuestionsManager from '../components/Compliance/CallQuestionsManager';
-import RecordingReviewTab  from '../components/Compliance/RecordingReviewTab';
-import QaAdminTab          from '../components/Compliance/QaAdminTab';
-import DoubleSoldTab       from '../components/Compliance/DoubleSoldTab';
-import BatchInbox          from '../components/Distribution/BatchInbox';
-import QuizManager         from '../components/Quiz/QuizManager';
-import MyQuizzes           from '../components/Quiz/MyQuizzes';
+const CompaniesTab = lazyScreen(() => import('../components/Compliance/CompaniesTab'));
+const QueueTab = lazyScreen(() => import('../components/Compliance/QueueTab'));
+const SalesTab = lazyScreen(() => import('../components/Compliance/SalesTab'));
+const TransfersTab = lazyScreen(() => import('../components/Compliance/TransfersTab'));
+const CallbacksTab = lazyScreen(() => import('../components/Compliance/CallbacksTab'));
+const ReviewsTab = lazyScreen(() => import('../components/Compliance/ReviewsTab'));
+const CallbackNumbersTab = lazyScreen(() => import('../components/Compliance/CallbackNumbersTab'));
+const BulkStatusUpdate = lazyScreen(() => import('../components/Compliance/BulkStatusUpdate'));
+const EventsCalendar = lazyScreen(() => import('../components/Calendar/EventsCalendar'));
+const ComplianceInfoModal = lazyScreen(() => import('../components/Compliance/ComplianceInfoModal'), null);
+const ScriptManager = lazyScreen(() => import('../components/Admin/ScriptManager/ScriptManager'));
+const FAQManager = lazyScreen(() => import('../components/Admin/FAQManager/FAQManager'));
+const CallQuestionsManager = lazyScreen(() => import('../components/Compliance/CallQuestionsManager'));
+const RecordingReviewTab = lazyScreen(() => import('../components/Compliance/RecordingReviewTab'));
+const QaAdminTab = lazyScreen(() => import('../components/Compliance/QaAdminTab'));
+const DoubleSoldTab = lazyScreen(() => import('../components/Compliance/DoubleSoldTab'));
+const BatchInbox = lazyScreen(() => import('../components/Distribution/BatchInbox'));
+const QuizManager = lazyScreen(() => import('../components/Quiz/QuizManager'));
+const MyQuizzes = lazyScreen(() => import('../components/Quiz/MyQuizzes'));
 // Training portal (mig 311) -- the same component the staff and manager shells
 // mount. Compliance is usually who runs it, via the superadmin designation.
-import TrainingPortal      from '../components/Training/TrainingPortal';
+const TrainingPortal = lazyScreen(() => import('../components/Training/TrainingPortal'));
 // My HR (stage 2): the compliance manager's own record, payslips, leave,
 // attendance and expense claims -- same component every shell mounts.
 import useExternalModules  from '../hooks/useExternalModules';
 import { IdCard, BarChart3, Headset } from 'lucide-react';
 // Company Reports (mig 332) -- per-agent performance, any company (compliance is estate-wide).
-import CompanyReports      from '../components/Reports/CompanyReports';
-import SupportReports      from '../components/Support/SupportReports';
+const CompanyReports = lazyScreen(() => import('../components/Reports/CompanyReports'));
+const SupportReports = lazyScreen(() => import('../components/Support/SupportReports'));
 
 const CODE_TABS = [
   { key: 'companies',   label: 'Companies',          icon: Building2 },

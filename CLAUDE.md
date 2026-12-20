@@ -2550,3 +2550,21 @@ changed only what the numbers named. Nothing else was touched.
 - Already fine, checked: static files are gzip + `immutable` for a year at the
   proxy, so no compression middleware was added.
 - NOT clicked through in a browser.
+
+### The other shells load their tabs on demand too (2026-12-20)
+Same change as the admin panel, for QA2, Compliance, Staff, Manager and Support
+shells. Shell file sizes: QA2 185 -> 8 KB, Compliance 151 -> 18 KB, Support
+-> 5 KB, Staff 237 -> 179 KB, Manager 92 -> 77 KB.
+- **`lazyScreen(factory, fallback)` in `utils/lazyRetry.js`** = `lazyRetry` plus
+  its OWN Suspense, so it replaces a static import with no change to the JSX:
+  same name, same props. Default fallback is loading rows (a tab); pass `null`
+  for a dialog. It does not forward a `ref`.
+- Only what is rendered CONDITIONALLY was converted (a tab, or a dialog behind
+  an `open &&`). Left static on purpose: anything on the first paint, the
+  always-mounted drawers, and **`SaleModal`** -- a closer opens it mid-call and
+  it must never wait on the network.
+- `QAShell.jsx` (QA v1) is 5,039 lines of inline tabs in one file (282 KB);
+  there is nothing to import lazily. Splitting it is a rewrite, not done.
+- A new shell tab: `const X = lazyScreen(() => import('...'))`, never a static
+  import of a whole screen.
+- NOT clicked through in a browser.

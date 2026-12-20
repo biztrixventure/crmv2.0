@@ -8,6 +8,8 @@
 // desk lives in components/Support.
 // ============================================================================
 import { useState, useEffect, lazy, Suspense } from 'react';
+// Tabs and dialogs are fetched when first opened (utils/lazyRetry.js).
+import { lazyScreen, lazyRetry } from '../utils/lazyRetry';
 import { useNavigate } from 'react-router-dom';
 import { Headset } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -18,12 +20,12 @@ import { getRoleRoute } from '../utils/roleRouting';
 import { AppHeader } from '../components/Layout';
 import UpdateBanner from '../components/UI/UpdateBanner';
 import SupportWorkspace from '../components/Support/SupportWorkspace';
-import SupportReports from '../components/Support/SupportReports';
+const SupportReports = lazyScreen(() => import('../components/Support/SupportReports'));
 import { useSupportManager } from '../hooks/useSupportManager';
 import client from '../api/client';
 
 // The same lazy panel every other shell mounts, so the tool cannot differ here.
-const CustomerLookupPanel = lazy(() => import('../components/Shared/CustomerLookupPanel'));
+const CustomerLookupPanel = lazyRetry(() => import('../components/Shared/CustomerLookupPanel'));
 
 export default function SupportShell() {
   const { user, logout, updateUser } = useAuth();

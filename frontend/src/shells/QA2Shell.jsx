@@ -22,6 +22,8 @@
 // ============================================================================
 
 import { useState, useEffect } from 'react';
+// Tabs and dialogs are fetched when first opened (utils/lazyRetry.js).
+import { lazyScreen, lazyRetry } from '../utils/lazyRetry';
 import { useNavigate } from 'react-router-dom';
 import { Building2, Users, ListChecks, Inbox, FileSpreadsheet, ShieldCheck, ListTodo, Scale, BarChart3, CalendarClock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -36,16 +38,16 @@ import ModuleNavLinks from '../components/Modules/ModuleNavLinks';
 import DotGridBg from '../components/UI/DotGridBg';
 import UpdateBanner from '../components/UI/UpdateBanner';
 import { PillTabs, Loading } from '../components/UI/kit';
-import OrgTab from '../components/QA2/OrgTab';
-import TeamTab from '../components/QA2/TeamTab';
-import MethodsTab from '../components/QA2/MethodsTab';
-import UnclassifiedTab from '../components/QA2/UnclassifiedTab';
-import FormsTab from '../components/QA2/FormsTab';
-import QueueTab from '../components/QA2/QueueTab';
-import PoolTab from '../components/QA2/PoolTab';
-import CalibrationTab from '../components/QA2/CalibrationTab';
-import ReportsTab from '../components/QA2/ReportsTab';
-import LoadDayTab from '../components/QA2/LoadDayTab';
+const OrgTab = lazyScreen(() => import('../components/QA2/OrgTab'));
+const TeamTab = lazyScreen(() => import('../components/QA2/TeamTab'));
+const MethodsTab = lazyScreen(() => import('../components/QA2/MethodsTab'));
+const UnclassifiedTab = lazyScreen(() => import('../components/QA2/UnclassifiedTab'));
+const FormsTab = lazyScreen(() => import('../components/QA2/FormsTab'));
+const QueueTab = lazyScreen(() => import('../components/QA2/QueueTab'));
+const PoolTab = lazyScreen(() => import('../components/QA2/PoolTab'));
+const CalibrationTab = lazyScreen(() => import('../components/QA2/CalibrationTab'));
+const ReportsTab = lazyScreen(() => import('../components/QA2/ReportsTab'));
+const LoadDayTab = lazyScreen(() => import('../components/QA2/LoadDayTab'));
 
 export default function QA2Shell() {
   const { user, hasPermission, logout, updateUser } = useAuth();

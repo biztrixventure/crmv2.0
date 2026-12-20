@@ -1,20 +1,22 @@
 ﻿import { useEffect, useState, useCallback, useMemo, lazy, Suspense } from "react";
+// Tabs and dialogs are fetched when first opened (utils/lazyRetry.js).
+import { lazyScreen, lazyRetry } from '../utils/lazyRetry';
 import { useHistoryTab } from "../hooks/useHistoryTab";
 import { useListLayout } from "../hooks/useListLayout";
 import { useAuth } from "../contexts/AuthContext";
 import { useVersionCheck } from "../hooks/useVersionCheck";
 import UpdateBanner from "../components/UI/UpdateBanner";
 import DotGridBg from "../components/UI/DotGridBg";
-import BatchInbox from "../components/Distribution/BatchInbox";
-import NoteShortcodesManager from "../components/Numbers/NoteShortcodesManager";
+const BatchInbox = lazyScreen(() => import("../components/Distribution/BatchInbox"));
+const NoteShortcodesManager = lazyScreen(() => import("../components/Numbers/NoteShortcodesManager"));
 import ThemedSelect from '../components/UI/Select';
-import TeamManager from '../components/Admin/Teams/TeamManager';
-import QuotaReport from '../components/Teams/QuotaReport';
+const TeamManager = lazyScreen(() => import('../components/Admin/Teams/TeamManager'));
+const QuotaReport = lazyScreen(() => import('../components/Teams/QuotaReport'));
 import { useTheme } from "../contexts/ThemeContext";
 import { useFeatureFlags } from "../contexts/FeatureFlagsContext";
 import { useReportAccess } from '../hooks/useReportAccess';
 import { useSupportManager } from '../hooks/useSupportManager';
-import SupportReports from '../components/Support/SupportReports';
+const SupportReports = lazyScreen(() => import('../components/Support/SupportReports'));
 import { useNavigate } from "react-router-dom";
 import {
   Users, DollarSign, Send, Phone, BarChart3, TrendingUp,
@@ -93,45 +95,45 @@ import SaleStatusBadge from "../components/UI/SaleStatusBadge";
 import StatusStrip from "../components/Manager/StatusStrip";
 import TopAgents from "../components/Manager/TopAgents";
 import FilterBar from "../components/UI/FilterBar";
-import ManagerCallbacksTab from "../components/Callbacks/ManagerCallbacksTab";
-import CallbackNumbers from "../components/CallbackNumbers/CallbackNumbers";
-import SaleSearch from "../components/Sales/SaleSearch";
-import FAQPanel from "../components/FAQ/FAQPanel";
-import ScriptPanel from "../components/FAQ/ScriptPanel";
-import FAQManager from "../components/Admin/FAQManager/FAQManager";
-import ScriptManager from "../components/Admin/ScriptManager/ScriptManager";
+const ManagerCallbacksTab = lazyScreen(() => import("../components/Callbacks/ManagerCallbacksTab"));
+const CallbackNumbers = lazyScreen(() => import("../components/CallbackNumbers/CallbackNumbers"));
+const SaleSearch = lazyScreen(() => import("../components/Sales/SaleSearch"));
+const FAQPanel = lazyScreen(() => import("../components/FAQ/FAQPanel"));
+const ScriptPanel = lazyScreen(() => import("../components/FAQ/ScriptPanel"));
+const FAQManager = lazyScreen(() => import("../components/Admin/FAQManager/FAQManager"));
+const ScriptManager = lazyScreen(() => import("../components/Admin/ScriptManager/ScriptManager"));
 import EngagementBanners from "../components/Engagement/EngagementBanners";
 import ModuleNavLinks from '../components/Modules/ModuleNavLinks';
 import TargetsStrip from "../components/Engagement/TargetsStrip";
 import SaleModal from "../components/Closer/SaleModal";
-import CrossRoleContent from "../components/Navigation/CrossRoleContent";
+const CrossRoleContent = lazyScreen(() => import("../components/Navigation/CrossRoleContent"));
 import { transferPhone } from "../utils/phone";
-import TeamManagementPanel from "../components/Navigation/TeamManagementPanel";
-import RoleManagementPanel from "../components/Navigation/RoleManagementPanel";
-import ReviewsPanel from "../components/Navigation/ReviewsPanel";
-import ReportsPanel from "../components/Navigation/ReportsPanel";
-import EventsCalendar from "../components/Calendar/EventsCalendar";
-import ManagerExportModal from "../components/Manager/ManagerExportModal";
-import DuplicateRecordsModal from "../components/Shared/DuplicateRecordsModal";
-const FormBuilder  = lazy(() => import("../components/Admin/FormBuilder/FormBuilder"));
+const TeamManagementPanel = lazyScreen(() => import("../components/Navigation/TeamManagementPanel"));
+const RoleManagementPanel = lazyScreen(() => import("../components/Navigation/RoleManagementPanel"));
+const ReviewsPanel = lazyScreen(() => import("../components/Navigation/ReviewsPanel"));
+const ReportsPanel = lazyScreen(() => import("../components/Navigation/ReportsPanel"));
+const EventsCalendar = lazyScreen(() => import("../components/Calendar/EventsCalendar"));
+const ManagerExportModal = lazyScreen(() => import("../components/Manager/ManagerExportModal"), null);
+const DuplicateRecordsModal = lazyScreen(() => import("../components/Shared/DuplicateRecordsModal"), null);
+const FormBuilder  = lazyRetry(() => import("../components/Admin/FormBuilder/FormBuilder"));
 // SpiffManager and MyTeam are no longer imported here: SPIFFs render under the
 // header Engagement section (CrossRoleContent) and My Team is retired.
 // Delegatable superadmin tools (shown only when a superadmin grants the flag).
-const CustomerProfile = lazy(() => import("../components/Admin/CustomerProfile/CustomerProfile"));
-const DataAnalyzer    = lazy(() => import("../components/Admin/DataAnalyzer/DataAnalyzer"));
-const ChatAdmin       = lazy(() => import("../components/Admin/Chat/ChatAdmin"));
-const ComplianceReviewPanel = lazy(() => import("../components/Workspace/ComplianceReviewPanel"));
-const BusinessRulesHub      = lazy(() => import("../components/Admin/BusinessRules/BusinessRulesHub"));
-const FeatureFlagsManager   = lazy(() => import("../components/Admin/FeatureFlagsManager"));
-const CompanyManagement     = lazy(() => import("../components/Admin/CompanyManagement").then(m => ({ default: m.CompanyManagement })));
+const CustomerProfile = lazyRetry(() => import("../components/Admin/CustomerProfile/CustomerProfile"));
+const DataAnalyzer    = lazyRetry(() => import("../components/Admin/DataAnalyzer/DataAnalyzer"));
+const ChatAdmin       = lazyRetry(() => import("../components/Admin/Chat/ChatAdmin"));
+const ComplianceReviewPanel = lazyRetry(() => import("../components/Workspace/ComplianceReviewPanel"));
+const BusinessRulesHub      = lazyRetry(() => import("../components/Admin/BusinessRules/BusinessRulesHub"));
+const FeatureFlagsManager   = lazyRetry(() => import("../components/Admin/FeatureFlagsManager"));
+const CompanyManagement     = lazyRetry(() => import("../components/Admin/CompanyManagement").then(m => ({ default: m.CompanyManagement })));
 // Customer Lookup / DNC / Card Validator. StaffShell reaches these through
 // crossNavItems, which CrossRoleContent renders; this shell lists them as
 // dashboard TABS instead and the tab area had no branch for any of the three,
 // so each one painted an empty page. Same components, so the two shells cannot
 // show different tools under the same name.
-const CustomerLookupPanel   = lazy(() => import("../components/Shared/CustomerLookupPanel"));
-const DncLookupPanel        = lazy(() => import("../components/Shared/DncLookupPanel"));
-const CardValidator         = lazy(() => import("../components/Shared/CardValidator"));
+const CustomerLookupPanel   = lazyRetry(() => import("../components/Shared/CustomerLookupPanel"));
+const DncLookupPanel        = lazyRetry(() => import("../components/Shared/DncLookupPanel"));
+const CardValidator         = lazyRetry(() => import("../components/Shared/CardValidator"));
 import TransferDetailDrawer from "../components/Shared/TransferDetailDrawer";
 import DialerBadge from "../components/Shared/DialerBadge";
 import SaleDetailDrawer from "../components/Shared/SaleDetailDrawer";
