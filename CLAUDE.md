@@ -2523,3 +2523,30 @@ It is separate from the partner payout export (compliance Sales).
   alike; ids not on the report are skipped. Sent with no date = today (ET);
   not sent clears the date. It never changes a sale.
 - NOT clicked through in a browser; no mark was written by the build.
+
+### Optimisation pass (mig 375, applied 2026-12-20)
+Measured first (`pg_stat_statements`, `pg_stat_user_tables`, the Vite build),
+changed only what the numbers named. Nothing else was touched.
+- **`qa2_call` was ~75% of all database time** (stats since 2026-04-10): 15M
+  sequential scans of a 416k-row, 1.3 GB table. Three lookups still had no
+  index; 375 adds them (`CREATE INDEX CONCURRENTLY`, additive):
+  `idx_qa2_call_sale` (3,777 ms -> 0.5 ms), `idx_qa2_call_custphone_twin`
+  (1,951 ms -> 0.1 ms), `idx_qa2_call_hangup_pending` (70 ms -> 1.5 ms).
+  `CONCURRENTLY` works through `execute_sql`, one statement per call.
+- Every other table's queries were already in the tens of milliseconds. Left
+  alone on purpose: the substring phone search on `transfers.form_data`
+  (~280 ms; a trigram index would tax every dialer insert) and four large,
+  nearly unused `qa2_call` indexes (`idx_qa2_call_unclassified` 92 MB,
+  `_skipped` 67 MB, `_boxless` 14 MB) -- dropping an index is not additive.
+- **The admin panel shipped every tab before painting the dashboard**: one
+  1,224 KB file. Each tab is now fetched when first opened (`lazyRetry`), so
+  the panel is 89 KB. `renderTab` wraps each tab in its OWN Suspense, inside
+  the hub, so the sidebar / header / hub strip never blink.
+- **`utils/lazyRetry.js` -- use it for every lazy screen, never bare `lazy`.**
+  A deploy renames the built files, so a browser tab opened before the deploy
+  404s on the first lazy screen it opens. `lazyRetry` reloads once (30 s guard
+  against a loop) and the page returns on the same tab. The shells in `App.jsx`
+  use it too; they had the same hole.
+- Already fine, checked: static files are gzip + `immutable` for a year at the
+  proxy, so no compression middleware was added.
+- NOT clicked through in a browser.

@@ -1,4 +1,5 @@
-﻿import { lazy, Suspense, useContext, useEffect } from "react";
+﻿import { Suspense, useContext, useEffect } from "react";
+import { lazyRetry } from "./utils/lazyRetry";
 import { fetchBranding, applyBranding } from "./utils/branding";
 import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
@@ -22,17 +23,17 @@ import UserThemeRuntime from "./components/UserThemeRuntime";
 import "./styles/global.css";
 
 // Lazy-load dashboards for better perf
-const AdminPanel      = lazy(() => import("./pages/AdminPanel"));
-const StaffShell      = lazy(() => import("./shells/StaffShell"));
-const ManagerShell    = lazy(() => import("./shells/ManagerShell"));
-const ComplianceShell = lazy(() => import("./shells/ComplianceShell"));
-const QAShell         = lazy(() => import("./shells/QAShell"));
-const QA2Shell        = lazy(() => import("./shells/QA2Shell"));
-const SupportShell    = lazy(() => import("./shells/SupportShell"));
-const ClientPortal    = lazy(() => import("./pages/ClientPortal"));
-const NotFound        = lazy(() => import("./pages/NotFound"));
-const KanbanBoard     = lazy(() => import("./pages/KanbanBoard"));
-const MascotAssistant = lazy(() => import("./components/Assistant/MascotAssistant"));
+const AdminPanel      = lazyRetry(() => import("./pages/AdminPanel"));
+const StaffShell      = lazyRetry(() => import("./shells/StaffShell"));
+const ManagerShell    = lazyRetry(() => import("./shells/ManagerShell"));
+const ComplianceShell = lazyRetry(() => import("./shells/ComplianceShell"));
+const QAShell         = lazyRetry(() => import("./shells/QAShell"));
+const QA2Shell        = lazyRetry(() => import("./shells/QA2Shell"));
+const SupportShell    = lazyRetry(() => import("./shells/SupportShell"));
+const ClientPortal    = lazyRetry(() => import("./pages/ClientPortal"));
+const NotFound        = lazyRetry(() => import("./pages/NotFound"));
+const KanbanBoard     = lazyRetry(() => import("./pages/KanbanBoard"));
+const MascotAssistant = lazyRetry(() => import("./components/Assistant/MascotAssistant"));
 
 // Branded loader replaces the old spinner everywhere a route is in flight or
 // the /auth/me refresh is mid-air. Keeps the brand visible on cold load + on

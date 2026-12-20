@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { useHistoryTab } from "../hooks/useHistoryTab";
+// Each admin tab is its own file, fetched when the tab is first opened: the
+// panel used to ship every tab (1.2 MB) before it could paint the dashboard.
+import { lazyRetry } from "../utils/lazyRetry";
 import { useNavFocus } from "../contexts/FocusContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useCopyGuard } from "../hooks/useCopyGuard";
@@ -12,60 +15,60 @@ import DevCredit from "../components/DevCredit";
 import AdminHeader from "../components/Admin/Layout/AdminHeader";
 import AdminSidebar from "../components/Admin/Layout/AdminSidebar";
 import { CompanyManagement } from "../components/Admin/CompanyManagement";
-import TeamManager from "../components/Admin/Teams/TeamManager";
-import QuotaReport from "../components/Teams/QuotaReport";
+const TeamManager = lazyRetry(() => import("../components/Admin/Teams/TeamManager"));
+const QuotaReport = lazyRetry(() => import("../components/Teams/QuotaReport"));
 import { useNotifications } from "../hooks/useNotifications";
 import AdminAnalyticsDashboard from "../components/Admin/AdminAnalyticsDashboard";
-import LeadIntelligence from "../components/Admin/LeadIntelligence";
-import CustomerProfile from "../components/Admin/CustomerProfile/CustomerProfile";
+const LeadIntelligence = lazyRetry(() => import("../components/Admin/LeadIntelligence"));
+const CustomerProfile = lazyRetry(() => import("../components/Admin/CustomerProfile/CustomerProfile"));
 const FormBuilder = lazy(() => import("../components/Admin/FormBuilder/FormBuilder"));
 const CustomerLookupPanel = lazy(() => import("../components/Shared/CustomerLookupPanel"));
-import FeatureFlagsManager from "../components/Admin/FeatureFlagsManager";
-import FAQManager from "../components/Admin/FAQManager/FAQManager";
-import ScriptManager from "../components/Admin/ScriptManager/ScriptManager";
-import QuizManager from "../components/Quiz/QuizManager";
+const FeatureFlagsManager = lazyRetry(() => import("../components/Admin/FeatureFlagsManager"));
+const FAQManager = lazyRetry(() => import("../components/Admin/FAQManager/FAQManager"));
+const ScriptManager = lazyRetry(() => import("../components/Admin/ScriptManager/ScriptManager"));
+const QuizManager = lazyRetry(() => import("../components/Quiz/QuizManager"));
 // Training portal (mig 311) -- one component, every shell. See
 // components/Training/TrainingPortal.jsx.
-import TrainingPortal from "../components/Training/TrainingPortal";
-import BulkUploadHub from "../components/Admin/BulkUploader/BulkUploadHub";
-import AnnouncementsManager from "../components/Admin/Engagement/AnnouncementsManager";
-import MarqueeManager from "../components/Admin/Engagement/MarqueeManager";
-import SpiffManager from "../components/Admin/Engagement/SpiffManager";
-import ChatAdmin from "../components/Admin/Chat/ChatAdmin";
-import DataAnalyzer from "../components/Admin/DataAnalyzer/DataAnalyzer";
-import DataCleanup from "../components/Admin/DataCleanup/DataCleanup";
-import VicidialAdmin from "../components/Admin/Vicidial/VicidialAdmin";
+const TrainingPortal = lazyRetry(() => import("../components/Training/TrainingPortal"));
+const BulkUploadHub = lazyRetry(() => import("../components/Admin/BulkUploader/BulkUploadHub"));
+const AnnouncementsManager = lazyRetry(() => import("../components/Admin/Engagement/AnnouncementsManager"));
+const MarqueeManager = lazyRetry(() => import("../components/Admin/Engagement/MarqueeManager"));
+const SpiffManager = lazyRetry(() => import("../components/Admin/Engagement/SpiffManager"));
+const ChatAdmin = lazyRetry(() => import("../components/Admin/Chat/ChatAdmin"));
+const DataAnalyzer = lazyRetry(() => import("../components/Admin/DataAnalyzer/DataAnalyzer"));
+const DataCleanup = lazyRetry(() => import("../components/Admin/DataCleanup/DataCleanup"));
+const VicidialAdmin = lazyRetry(() => import("../components/Admin/Vicidial/VicidialAdmin"));
 // Every OTHER dialer (CallTools and anything else with a webhook) — mig 320.
-import DialerHub from "../components/Admin/Dialers/DialerHub";
-import TaskBoardsAdmin from "../components/Admin/TaskBoards/TaskBoardsAdmin";
-import VehicleManager from "../components/Admin/Vehicles/VehicleManager";
-import ClientsPlansHub from "../components/Admin/ClientsPlans/ClientsPlansHub";
-import BusinessRulesHub from "../components/Admin/BusinessRules/BusinessRulesHub";
-import BlacklistSettings from "../components/Admin/Blacklist/BlacklistSettings";
-import ReadonlyAdminManager from "../components/Admin/ReadonlyAdmins/ReadonlyAdminManager";
-import UserControlCenter from "../components/Admin/UserControlCenter";
-import EgressGovernance from "../components/Admin/EgressGovernance/EgressGovernance";
-import IpAccessManager from "../components/Admin/IpAccess/IpAccessManager";
-import BrandingManager from "../components/Admin/Branding/BrandingManager";
-import AppearanceManager from "../components/Admin/Appearance/AppearanceManager";
-import PwaManager from "../components/Admin/Pwa/PwaManager";
+const DialerHub = lazyRetry(() => import("../components/Admin/Dialers/DialerHub"));
+const TaskBoardsAdmin = lazyRetry(() => import("../components/Admin/TaskBoards/TaskBoardsAdmin"));
+const VehicleManager = lazyRetry(() => import("../components/Admin/Vehicles/VehicleManager"));
+const ClientsPlansHub = lazyRetry(() => import("../components/Admin/ClientsPlans/ClientsPlansHub"));
+const BusinessRulesHub = lazyRetry(() => import("../components/Admin/BusinessRules/BusinessRulesHub"));
+const BlacklistSettings = lazyRetry(() => import("../components/Admin/Blacklist/BlacklistSettings"));
+const ReadonlyAdminManager = lazyRetry(() => import("../components/Admin/ReadonlyAdmins/ReadonlyAdminManager"));
+const UserControlCenter = lazyRetry(() => import("../components/Admin/UserControlCenter"));
+const EgressGovernance = lazyRetry(() => import("../components/Admin/EgressGovernance/EgressGovernance"));
+const IpAccessManager = lazyRetry(() => import("../components/Admin/IpAccess/IpAccessManager"));
+const BrandingManager = lazyRetry(() => import("../components/Admin/Branding/BrandingManager"));
+const AppearanceManager = lazyRetry(() => import("../components/Admin/Appearance/AppearanceManager"));
+const PwaManager = lazyRetry(() => import("../components/Admin/Pwa/PwaManager"));
 // Connections (mig 348): API keys + webhooks for other apps, and the HR / QA
 // "runs in another app" switches.
-import ConnectionsManager from "../components/Admin/Connections/ConnectionsManager";
+const ConnectionsManager = lazyRetry(() => import("../components/Admin/Connections/ConnectionsManager"));
 import { useFeatureFlags } from "../contexts/FeatureFlagsContext";
-import EventsCalendar from "../components/Calendar/EventsCalendar";
+const EventsCalendar = lazyRetry(() => import("../components/Calendar/EventsCalendar"));
 import EngagementBanners from "../components/Engagement/EngagementBanners";
-import PaymentRemindersPanel from "../components/Payments/PaymentRemindersPanel";
+const PaymentRemindersPanel = lazyRetry(() => import("../components/Payments/PaymentRemindersPanel"));
 import ActivityPanel from "../components/Admin/ActivityPanel";
-import BatchInbox from "../components/Distribution/BatchInbox";
-import NoteShortcodesManager from "../components/Numbers/NoteShortcodesManager";
+const BatchInbox = lazyRetry(() => import("../components/Distribution/BatchInbox"));
+const NoteShortcodesManager = lazyRetry(() => import("../components/Numbers/NoteShortcodesManager"));
 import client from "../api/client";
 import DotGridBg from "../components/UI/DotGridBg";
 import { Loading } from "../components/UI/kit";
 import AdminHub from "../components/Admin/Layout/AdminHub";
-import CompanyReports from "../components/Reports/CompanyReports";
-import SupportReports from "../components/Support/SupportReports";
-import ClientInvoices from "../components/Admin/ClientInvoices";
+const CompanyReports = lazyRetry(() => import("../components/Reports/CompanyReports"));
+const SupportReports = lazyRetry(() => import("../components/Support/SupportReports"));
+const ClientInvoices = lazyRetry(() => import("../components/Admin/ClientInvoices"));
 import { resolveHub, HUB_MEMBER_IDS, ADMIN_HUBS } from "../config/adminHubs";
 
 // ============================================================================
@@ -264,7 +267,7 @@ const AdminPanel = () => {
 
   // One place that maps a tab id -> its component. Hubs call this too, so a
   // grouped surface renders exactly what it rendered as a standalone tab.
-  const renderTab = (id) => {
+  const tabElement = (id) => {
     switch (id) {
       case 'dashboard':         return <AdminAnalyticsDashboard isReadOnly={isReadOnly} user={user} />;
       case 'calendar':          return <EventsCalendar canEdit={user?.role === 'superadmin'} />;
@@ -316,6 +319,13 @@ const AdminPanel = () => {
       case 'user-control':      return user?.role === 'superadmin' ? <UserControlCenter /> : null;
       default:                  return null;
     }
+  };
+  // One boundary per tab, INSIDE the hub: a tab that is still loading shows
+  // rows in its own place and the sidebar, header and hub strip stay put.
+  const renderTab = (id) => {
+    const el = tabElement(id);
+    if (!el) return el;
+    return <Suspense key={id} fallback={<Loading variant="rows" rows={6} label="Loading…" />}>{el}</Suspense>;
   };
 
   // null for a plain tab; { hub, member } when this id belongs to a hub.
