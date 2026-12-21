@@ -20,7 +20,7 @@ const money = (n) => (n === null || n === undefined ? '' : `$${Number(n).toLocal
 
 // ONE catalog: the table, the sort and the CSV all read it.
 const COLS = [
-  { key: 'policy_date',   label: 'Policy Date',   show: (r) => day(r.policy_date),   csv: (r) => r.policy_date || '' },
+  { key: 'policy_date',   label: 'Sale Date',     show: (r) => day(r.policy_date),   csv: (r) => r.policy_date || '' },
   { key: 'charged_date',  label: 'Charged Date',  show: (r) => day(r.charged_date),  csv: (r) => r.charged_date || '' },
   { key: 'cli',           label: 'CLI',           show: (r) => r.cli,                csv: (r) => r.cli },
   { key: 'customer_name', label: 'CX Name',       show: (r) => r.customer_name,      csv: (r) => r.customer_name },
@@ -198,7 +198,7 @@ export default function ClientInvoices() {
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Range label="Charged date" from={f.cFrom} to={f.cTo} onFrom={set('cFrom')} onTo={set('cTo')} />
-          <Range label="Policy date" from={f.pFrom} to={f.pTo} onFrom={set('pFrom')} onTo={set('pTo')} />
+          <Range label="Sale date" from={f.pFrom} to={f.pTo} onFrom={set('pFrom')} onTo={set('pTo')} />
           <Range label="Invoice date" from={f.iFrom} to={f.iTo} onFrom={set('iFrom')} onTo={set('iTo')} />
         </div>
       </div>

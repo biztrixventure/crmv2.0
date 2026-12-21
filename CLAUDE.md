@@ -2507,7 +2507,7 @@ It is separate from the partner payout export (compliance Sales).
   payment charged (`support_payment_charged`, mig 373). 227 rows on the day.
 - **Charged Date** = the day the status became Approved (`done_at`, US Eastern).
   For a status written by an uploaded report that is the upload day.
-- Columns: Policy Date, Charged Date, CLI, CX Name, Client Name, DP Amount,
+- Columns: Sale Date (was "Policy Date" until 2026-12-22; key still `policy_date`), Charged Date, CLI, CX Name, Client Name, DP Amount,
   Discount, Fronter, Closer, Company, Policy Number, Reference #, Invoice Sent,
   Invoice Date. One catalog (`COLS`) feeds the table, the sort and the CSV.
 - **Discount** = `form_data->>clientdiscount` (form field "Offered Discount",
