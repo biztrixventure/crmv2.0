@@ -169,9 +169,7 @@ async function resolveAccess(req) {
   const isViewer   = isReviewer || role === 'readonly_admin';
   let clients = null;
   if (isAgent && !isManager) {
-    const { data } = await supabaseAdmin
-      .from('support_agent_clients').select('client_name').eq('user_id', req.user.id);
-    clients = (data || []).map(r => r.client_name);
+    clients = await agentClients(req.user.id);
   } else if (isViewer) {
     // THE ADMIN SEES WHAT THE DESK WORKS, nothing else (2026-12-03): the
     // clients ticked for some active support agent in Agents & Clients. Before,
@@ -189,6 +187,20 @@ async function resolveAccess(req) {
     canWork: isAgent || role === 'superadmin',
     allowed: isAgent || isViewer,
   };
+}
+
+// One agent's ticked clients. Asked on EVERY request an agent makes, so it is
+// held for 30 s; saving an agent's clients clears it (same rule as the admin's
+// list below). A failed read is never held: no answer must not become "none".
+const _agentClients = new Map();
+async function agentClients(userId) {
+  const hit = _agentClients.get(userId);
+  if (hit && Date.now() - hit.at < 30000) return hit.clients;
+  const { data, error } = await supabaseAdmin
+    .from('support_agent_clients').select('client_name').eq('user_id', userId);
+  const clients = (data || []).map(r => r.client_name);
+  if (!error) _agentClients.set(userId, { at: Date.now(), clients });
+  return clients;
 }
 
 // The clients some active support agent is set to work. Read on every request
@@ -217,15 +229,31 @@ const scopeSales = (q, access) => {
 const mayTouchSale = (sale, access) =>
   !!sale && (access.clients === null || access.clients.includes(sale.client_name));
 
+// A person's name barely ever changes and every screen of the desk asks for
+// the same few, so a name found is held for 5 minutes. Only names FOUND are
+// held: an id with no profile is asked again next time.
+const NAME_TTL_MS = 5 * 60 * 1000;
+const _names = new Map();
 async function namesOf(ids) {
   const uniq = [...new Set((ids || []).filter(Boolean))];
   if (!uniq.length) return {};
   const out = {};
-  for (let i = 0; i < uniq.length; i += 100) {
+  const now = Date.now();
+  const ask = [];
+  uniq.forEach(id => {
+    const hit = _names.get(id);
+    if (hit && now - hit.at < NAME_TTL_MS) out[id] = hit.name; else ask.push(id);
+  });
+  for (let i = 0; i < ask.length; i += 100) {
     const { data } = await supabaseAdmin
-      .from('user_profiles').select('user_id, first_name, last_name').in('user_id', uniq.slice(i, i + 100));
-    (data || []).forEach(p => { out[p.user_id] = [p.first_name, p.last_name].filter(Boolean).join(' ') || 'Unknown'; });
+      .from('user_profiles').select('user_id, first_name, last_name').in('user_id', ask.slice(i, i + 100));
+    (data || []).forEach(p => {
+      const name = [p.first_name, p.last_name].filter(Boolean).join(' ') || 'Unknown';
+      out[p.user_id] = name;
+      _names.set(p.user_id, { at: now, name });
+    });
   }
+  if (_names.size > 5000) _names.clear();
   return out;
 }
 
@@ -659,14 +687,44 @@ router.get('/cases', gate(async (req, res, access) => {
 // ── GET /support/policies/:saleId -- everything on one policy ───────────────
 router.get('/policies/:saleId', gate(async (req, res, access) => {
   if (!safeUuid(req.params.saleId)) return res.status(404).json({ error: 'Policy not found' });
-  const { data: sale } = await supabaseAdmin
-    .from('sales').select(SALE_DETAIL_COLS).eq('id', req.params.saleId).maybeSingle();
+  // THREE TRIPS TO THE DATABASE, NOT SEVEN (2026-12-22). Everything that is
+  // keyed on the sale id is asked for TOGETHER WITH the sale itself; it used to
+  // wait for the sale, and then five more reads each waited for the one before.
+  // Reading before the scope check is safe: nothing below is sent unless
+  // mayTouchSale passes, and a refused policy answers the same 404 as before.
+  const saleId = req.params.saleId;
+  const [saleRes, casesRes, callsRes, eventsRes, tagsRes, fmRes, delRes, txnRes, fmLogRes, notesRes, crRes, chargedBy] = await Promise.all([
+    supabaseAdmin.from('sales').select(SALE_DETAIL_COLS).eq('id', saleId).maybeSingle(),
+    supabaseAdmin.from('retention_cases').select('*').eq('sale_id', saleId).order('created_at', { ascending: false }),
+    supabaseAdmin.from('retention_calls').select('*').eq('sale_id', saleId).order('called_at', { ascending: false }),
+    supabaseAdmin.from('policy_events').select('id, event_type, at, actor_id, note').eq('sale_id', saleId).order('at', { ascending: false }).limit(100),
+    supabaseAdmin.from('retention_tags').select('*').eq('sale_id', saleId).order('created_at', { ascending: false }),
+    supabaseAdmin.from('first_monthly_steps').select('*').eq('sale_id', saleId),
+    supabaseAdmin.from('support_delinquency').select('*').eq('sale_id', saleId).eq('is_current', true).limit(1),
+    supabaseAdmin.from('support_payment_txns').select('id, txn_date, amount, approval_status, decline_code, decline_reason, payments_made, payment_type, card_last4, created_at').eq('sale_id', saleId).order('txn_date', { ascending: false }).limit(50),
+    // Every write to a step, oldest first (mig 364). Missing table reads as none.
+    supabaseAdmin.from('first_monthly_step_log').select('*').eq('sale_id', saleId).order('changed_at', { ascending: true }).limit(200),
+    // Comments and policy-update calls (mig 365). Missing table reads as none.
+    supabaseAdmin.from('support_notes').select('id, kind, note, agent_id, created_at').eq('sale_id', saleId).order('created_at', { ascending: false }).limit(200),
+    supabaseAdmin.from('support_cancel_requests').select(CANCEL_REQ_COLS).eq('sale_id', saleId).order('requested_at', { ascending: false }).limit(1),
+    chargedMap([saleId]),
+  ]);
+  const sale = saleRes.data;
   if (!mayTouchSale(sale, access)) return res.status(404).json({ error: 'Policy not found' });
 
-  const [casesRes, callsRes, eventsRes, othersRes, companyRes, tagsRes, fmRes, delRes, txnRes] = await Promise.all([
-    supabaseAdmin.from('retention_cases').select('*').eq('sale_id', sale.id).order('created_at', { ascending: false }),
-    supabaseAdmin.from('retention_calls').select('*').eq('sale_id', sale.id).order('called_at', { ascending: false }),
-    supabaseAdmin.from('policy_events').select('id, event_type, at, actor_id, note').eq('sale_id', sale.id).order('at', { ascending: false }).limit(100),
+  const cases = casesRes.data || [];
+  const calls = callsRes.data || [];
+  const events = eventsRes.data || [];
+  const tags = tagsRes.data || [];
+  const fmSteps = fmRes.data || [];       // missing table (backend ahead of 359) reads as none
+  const fmLog = fmLogRes.data || [];
+  const fmStepLabel = fm.stepLabel;
+  const notes = notesRes.data || [];
+  const crs = crRes.data || [];
+
+  // Second trip: what needed the sale row (the customer's other policies, the
+  // company) and the names of everyone met above.
+  const [othersRes, companyRes, names, cancelReqs] = await Promise.all([
     sale.customer_uuid
       ? scopeSales(supabaseAdmin.from('sales').select(SALE_LIST_COLS).eq('customer_uuid', sale.customer_uuid), access)
           .order('sale_date', { ascending: false }).limit(25)
@@ -674,42 +732,17 @@ router.get('/policies/:saleId', gate(async (req, res, access) => {
     sale.company_id
       ? supabaseAdmin.from('companies').select('name').eq('id', sale.company_id).maybeSingle()
       : Promise.resolve({ data: null }),
-    supabaseAdmin.from('retention_tags').select('*').eq('sale_id', sale.id).order('created_at', { ascending: false }),
-    supabaseAdmin.from('first_monthly_steps').select('*').eq('sale_id', sale.id),
-    supabaseAdmin.from('support_delinquency').select('*').eq('sale_id', sale.id).eq('is_current', true).limit(1),
-    supabaseAdmin.from('support_payment_txns').select('id, txn_date, amount, approval_status, decline_code, decline_reason, payments_made, payment_type, card_last4, created_at').eq('sale_id', sale.id).order('txn_date', { ascending: false }).limit(50),
+    namesOf([
+      ...fmLog.map(x => x.changed_by),
+      ...notes.map(x => x.agent_id),
+      ...fmSteps.map(x => x.agent_id),
+      sale.closer_id, sale.fronter_id,
+      ...cases.map(c => c.agent_id), ...calls.map(c => c.agent_id), ...events.map(e => e.actor_id),
+      ...tags.flatMap(t => [t.tagged_user_id, t.tagged_by]),
+    ]),
+    crs[0] ? decorateCancelRequests(crs) : Promise.resolve([]),
   ]);
-
-  const cases = casesRes.data || [];
-  const calls = callsRes.data || [];
-  const events = eventsRes.data || [];
-  const tags = tagsRes.data || [];
-  const fmSteps = fmRes.data || [];       // missing table (backend ahead of 359) reads as none
-  // Every write to a step, oldest first (mig 364). Missing table reads as none.
-  const fmLogRes = await supabaseAdmin.from('first_monthly_step_log').select('*')
-    .eq('sale_id', sale.id).order('changed_at', { ascending: true }).limit(200);
-  const fmLog = fmLogRes.data || [];
-  const fmStepLabel = fm.stepLabel;
-  // Comments and policy-update calls (mig 365). Missing table reads as none.
-  const notesRes = await supabaseAdmin.from('support_notes').select('id, kind, note, agent_id, created_at')
-    .eq('sale_id', sale.id).order('created_at', { ascending: false }).limit(200);
-  const notes = notesRes.data || [];
-  const names = await namesOf([
-    ...fmLog.map(x => x.changed_by),
-    ...notes.map(x => x.agent_id),
-    ...fmSteps.map(x => x.agent_id),
-    sale.closer_id, sale.fronter_id,
-    ...cases.map(c => c.agent_id), ...calls.map(c => c.agent_id), ...events.map(e => e.actor_id),
-    ...tags.flatMap(t => [t.tagged_user_id, t.tagged_by]),
-  ]);
-
-  let cancelReq = null;
-  {
-    const { data: crs } = await supabaseAdmin.from('support_cancel_requests').select(CANCEL_REQ_COLS)
-      .eq('sale_id', sale.id).order('requested_at', { ascending: false }).limit(1);
-    if (crs && crs[0]) cancelReq = (await decorateCancelRequests(crs))[0];
-  }
-  const chargedBy = await chargedMap([sale.id]);
+  const cancelReq = cancelReqs[0] || null;
 
   const fd = sale.form_data || {};
   const form = {};
@@ -1923,6 +1956,7 @@ router.put('/agents/:userId/clients', gate(async (req, res, access) => {
     if (insErr) return res.status(500).json({ error: insErr.message });
   }
   _activeClients = { at: 0, names: [] };      // the admin's own scope just changed
+  _agentClients.delete(userId);               // and so did this agent's
   logger.info('SUPPORT', `clients for ${userId} set to [${wanted.join(', ')}] by ${req.user.id}`);
   res.json({ user_id: userId, clients: wanted.sort() });
 }));

@@ -17,6 +17,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Download } from 'lucide-react';
 import client from '../../api/client';
+import { warm } from './policyCache';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
 import ChartsButton from './SxCharts';
 import { day, dayOfStamp, errText } from './supportFormat';
@@ -132,7 +133,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
                   <td className="nowrap">{r.policy_number}</td>
                   <td className="nowrap">
                     {onOpenSale && r.sale
-                      ? <button type="button" className="sx-link" onClick={() => onOpenSale(r.sale.id)}>{name(r)}</button>
+                      ? <button type="button" className="sx-link" {...warm(r.sale.id)} onClick={() => onOpenSale(r.sale.id)}>{name(r)}</button>
                       : name(r)}
                   </td>
                   <td className="nowrap">{r.sale?.customer_phone || ''}</td>

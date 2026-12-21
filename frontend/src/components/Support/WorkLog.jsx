@@ -15,9 +15,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Search, RefreshCw, Download } from 'lucide-react';
 import client from '../../api/client';
+import { warm } from './policyCache';
 import { todayET } from '../../utils/timezone';
 import SxDateRange, { RANGE_PRESETS } from './SxDateRange';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
+import { useRowWindow } from './useRowWindow';
 import ChartsButton from './SxCharts';
 import { dateTime, day, etDay, errText } from './supportFormat';
 
@@ -77,6 +79,10 @@ export default function WorkLog({ onOpenSale, onExport, keep = {}, everyone: all
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
   const everyone = !!data?.everyone;
+  // Only the first rows are drawn, more on scroll; the export and the counts
+  // still use rows.sorted.
+  const win = useRowWindow(rows.sorted, JSON.stringify([range, search, cols.filters, rows.sort]), keep.limit);
+  keep.limit = win.limit;
 
   const exportRows = () => onExport(
     `support-work-log_${data.range.date_from}_${data.range.date_to}.csv`,
@@ -121,7 +127,7 @@ export default function WorkLog({ onOpenSale, onExport, keep = {}, everyone: all
                   {cols.active.length ? 'Nothing matches the filters.' : search ? 'Nothing matches your search.' : 'No work was logged in this date range.'}
                 </div></td></tr>
               )}
-              {rows.sorted.map((r) => {
+              {win.rows.map((r) => {
                 const open = () => r.sale_id && onOpenSale(r.sale_id);
                 // An admin action (a report upload, a client assignment) has no policy to open.
                 const props = r.sale_id
@@ -130,7 +136,7 @@ export default function WorkLog({ onOpenSale, onExport, keep = {}, everyone: all
                   : {};
                 // The row's colour is its KIND of action (Support Reports -> Colours).
                 return (
-                  <tr key={r.id} {...props} className={`${r.sale_id ? 'pick ' : ''}sx-wl-${r.kind}`}>
+                  <tr key={r.id} {...(r.sale_id ? warm(r.sale_id) : {})} {...props} className={`${r.sale_id ? 'pick ' : ''}sx-wl-${r.kind}`}>
                     <td className="nowrap">{dateTime(r.at)}</td>
                     <td className="nowrap">{r.actor_name}</td>
                     <td className="nowrap">{r.area}</td>
@@ -146,6 +152,13 @@ export default function WorkLog({ onOpenSale, onExport, keep = {}, everyone: all
                   </tr>
                 );
               })}
+              {win.hasMore && (
+                <tr key={`more-${win.limit}`} ref={win.sentinel}>
+                  <td colSpan={COLS.length}>
+                    <button type="button" className="sx-link" onClick={win.more}>Show more ({win.left.toLocaleString()} more below)</button>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

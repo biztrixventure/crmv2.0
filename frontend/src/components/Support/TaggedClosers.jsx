@@ -14,6 +14,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Search, RefreshCw, Clock, CheckCircle2 } from 'lucide-react';
 import client from '../../api/client';
+import { warm } from './policyCache';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
 import ChartsButton from './SxCharts';
@@ -152,7 +153,7 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
                       onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } }
                   : { className: done ? 'fm-row-paid' : '' };
                 return (
-                  <tr key={t.id} {...props}>
+                  <tr key={t.id} {...(t.sale_id ? warm(t.sale_id) : {})} {...props}>
                     <td className="nowrap">{dateTime(t.created_at)}</td>
                     <td className="nowrap"><span className={t.sale_id ? 'sx-link' : ''}>{t.customer_name || '(no name)'}</span></td>
                     <td className="nowrap">{t.client_name}</td>

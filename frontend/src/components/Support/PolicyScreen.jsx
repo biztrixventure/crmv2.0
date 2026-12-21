@@ -25,6 +25,7 @@ import {
   RefreshCw, IdCard, Car, UserPlus, MessageSquarePlus, FilePen, Ban, CalendarClock, PhoneOutgoing, BadgeDollarSign,
 } from 'lucide-react';
 import client from '../../api/client';
+import { peekPolicy, fetchPolicy, forgetPolicy } from './policyCache';
 import SxDialog from './SxDialog';
 import NoteDialog from './NoteDialog';
 import CancelPolicyDialog from './CancelPolicyDialog';
@@ -53,11 +54,13 @@ export default function PolicyScreen({
   const [noteFor, setNoteFor] = useState(null);     // comment / policy update, no call logged
   const [cancelling, setCancelling] = useState(false);
   const [movingDate, setMovingDate] = useState(false);   // the 1st monthly date is being changed
-  const [data, setData] = useState(null);
+  // Held from a moment ago (or from pointing at the row): shown at once, then
+  // re-read behind the screen. See policyCache.js.
+  const [data, setData] = useState(() => peekPolicy(saleId));
   // The closer's card confirmation (mig 367). No path = the hook asks nothing.
   const card = useCardConfirmation(data?.work?.can_card ? `support/policies/${saleId}/card` : '');
   const payView = paymentView(card.confirmation);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !peekPolicy(saleId));
   const [error, setError] = useState('');
   const [tab, setTab] = useState('history');
   const [kind, setKind] = useState('');             // History filter
@@ -68,18 +71,22 @@ export default function PolicyScreen({
   const [form, setForm] = useState({ outcome: '', notes: '', follow: '', reason: '', closer: '', cancel: false, refund: false, action: '' });
   const [closers, setClosers] = useState(null);
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  // justOpened: an answer fetched seconds ago by pointing at the row is the
+  // answer. Every later call (after a change) always asks the server.
+  const load = useCallback(async (justOpened) => {
+    // "Loading" only when there is nothing to show yet; a re-read is silent.
+    if (!peekPolicy(saleId)) setLoading(true);
+    setError('');
     try {
-      const res = await client.get(`support/policies/${saleId}`);
-      setData(res.data);
+      setData(await fetchPolicy(saleId, { maxAge: justOpened === true ? 5000 : 0 }));
     } catch (e) {
+      forgetPolicy(saleId);
       setData(null);
       setError(errText(e, 'Could not open this policy.'));
     } finally { setLoading(false); }
   }, [saleId]);
 
-  useEffect(() => { setTab('history'); setKind(''); setFlash(''); load(); }, [load]);
+  useEffect(() => { setTab('history'); setKind(''); setFlash(''); load(true); }, [load]);
 
   // One timeline out of everything that happened on this policy.
   const timeline = useMemo(() => {

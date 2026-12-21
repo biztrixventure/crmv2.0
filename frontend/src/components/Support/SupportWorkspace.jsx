@@ -38,6 +38,7 @@ import { Search, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import PolicyScreen from './PolicyScreen';
+import { warm, prefetchPolicy } from './policyCache';
 import FirstMonthly from './FirstMonthly';
 import TaggedClosers from './TaggedClosers';
 import WorkLog from './WorkLog';
@@ -247,6 +248,10 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
   const openIdx = openId ? shown.findIndex((r) => saleIdOf(r) === openId) : -1;
   const shownSale = openSale || openId;
   const openAt = (i) => setOpenId(saleIdOf(shown[i]) || null);
+  // While one policy is open, the next one in the list is fetched ahead, so
+  // stepping through "Policy 3 of 50" does not wait either.
+  const nextId = openId && openIdx >= 0 && shown[openIdx + 1] ? saleIdOf(shown[openIdx + 1]) : null;
+  useEffect(() => { if (nextId) prefetchPolicy(nextId); }, [nextId]);
 
   // Inside Support Reports the desk's root (.sx) is already there.
   const rootClass = embedded ? 'sx-embed' : 'sx';
@@ -439,7 +444,7 @@ export function PolicyGrid({ rows, loading, view, onOpen, sort, onSort, outcomes
           const st = saleStatus(r.status);
           const cs = r.case ? caseStatus(r.case.status) : null;
           return (
-            <tr key={r.id} {...rowProps(onOpen, i, r.case ? caseRowTone(outcomes, r.case.status, r.case.last_outcome) : '')}>
+            <tr key={r.id} {...warm(r.id)} {...rowProps(onOpen, i, r.case ? caseRowTone(outcomes, r.case.status, r.case.last_outcome) : '')}>
               <td className="nowrap"><span className="sx-link">{r.customer_name || '(no name)'}</span></td>
               <td className="nowrap">{r.customer_phone}</td>
               <td className="nowrap">{r.client_name}</td>
@@ -515,7 +520,7 @@ function CaseGrid({ rows, loading, view, onOpen, sort, onSort, outcomes, showAge
           // A case whose sale was deleted has nothing to open.
           const props = r.sale_id ? rowProps(onOpen, i, tone) : { className: tone };
           return (
-            <tr key={r.id} {...props}>
+            <tr key={r.id} {...(r.sale_id ? warm(r.sale_id) : {})} {...props}>
               {showAgent && <td className="nowrap">{r.agent_name}</td>}
               <td className="nowrap"><span className={r.sale_id ? 'sx-link' : ''}>{r.customer_name || r.sale?.customer_name || '(no name)'}</span></td>
               <td className="nowrap">{r.sale?.customer_phone}</td>

@@ -39,7 +39,9 @@
 // One component, two homes: the agent's desk (canWork) and Support Reports
 // (read-only, with Export).
 // ============================================================================
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
+import { useRowWindow } from './useRowWindow';
+import { warm } from './policyCache';
 import { RefreshCw, Search, Download, PhoneCall, PhoneOutgoing, MessageSquarePlus, FilePen } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
@@ -147,7 +149,10 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
   const [statusRange, setStatusRange] = useState(kept.statusRange || { from: '', to: '' });
   const [searchInput, setSearchInput] = useState(kept.search || '');
   const [search, setSearch] = useState(kept.search || '');
-  const [data, setData] = useState(null);
+  // The list as it was when a policy was opened on top of it: shown at once on
+  // the way back, then re-read behind the screen (the load below still runs).
+  const paramKey = JSON.stringify([view, range.from, range.to, search]);
+  const [data, setData] = useState(() => (kept.dataKey === paramKey ? kept.data || null : null));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [edit, setEdit] = useState(null);                        // the step being logged
@@ -171,7 +176,10 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
       const r = await client.get('support/first-monthly', {
         params: { view, date_from: range.from || undefined, date_to: range.to || undefined, search: search || undefined },
       });
-      if (id === reqId.current) setData(r.data);
+      if (id === reqId.current) {
+        setData(r.data);
+        if (keep) { keep.data = r.data; keep.dataKey = JSON.stringify([view, range.from, range.to, search]); }
+      }
     } catch (e) {
       if (id === reqId.current) { setData(null); setError(errText(e, 'Could not load the first-monthly list.')); }
     } finally {
@@ -232,6 +240,21 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     calls: (r) => r.follow_up_calls || 0, notes: (r) => r.notes?.last?.note,
   });
   const th = { sort: rows.sort, onSort: rows.setSort };
+
+  // Only the first rows are DRAWN, more as the reader scrolls (useRowWindow).
+  // Everything else -- counts, filters, charts, export -- uses rows.sorted.
+  const win = useRowWindow(rows.sorted,
+    JSON.stringify([view, search, range, statusRange, cols.filters, rows.sort]), kept.limit);
+  if (keep) keep.limit = win.limit;
+  // Back from a policy: the list is where it was left.
+  const gridRef = useRef(null);
+  const putBack = useRef(kept.scroll || 0);
+  useLayoutEffect(() => {
+    if (putBack.current && gridRef.current && win.rows.length) {
+      gridRef.current.scrollTop = putBack.current;
+      putBack.current = 0;
+    }
+  }, [win.rows.length]);
 
   const openStep = (row, step) => {
     const s = stepOf(row, step);
@@ -331,7 +354,8 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
             <button type="button" className="sx-link" onClick={cols.clear}>Clear all filters</button>
           </div>
         )}
-        <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 300px)' }}>
+        <div className="sx-gridwrap" style={{ maxHeight: 'calc(100vh - 300px)' }} ref={gridRef}
+          onScroll={(e) => { if (keep) keep.scroll = e.currentTarget.scrollTop; }}>
           <table className="sx-grid">
             <thead>
               <tr>
@@ -345,7 +369,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
               {!loading && rows.sorted.length === 0 && (
                 <tr><td colSpan={colCount}><div className="sx-empty">{cols.active.length && loaded.length ? 'No policy on this tab matches the filters.' : EMPTY[view]}</div></td></tr>
               )}
-              {rows.sorted.map((r) => {
+              {win.rows.map((r) => {
                 const st = saleStatus(r.status);
                 return (
                   <tr key={r.id}>
@@ -364,7 +388,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
                     <td className="nowrap">{r.customer_phone}</td>
                     <td className="nowrap">
                       {onOpenSale
-                        ? <button type="button" className="sx-link" onClick={() => onOpenSale(r.id)}>{r.customer_name || '(no name)'}</button>
+                        ? <button type="button" className="sx-link" {...warm(r.id)} onClick={() => onOpenSale(r.id)}>{r.customer_name || '(no name)'}</button>
                         : (r.customer_name || '(no name)')}
                     </td>
                     <td className="nowrap">{r.client_name}</td>
@@ -440,11 +464,20 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
                   </tr>
                 );
               })}
+              {win.hasMore && (
+                <tr key={`more-${win.limit}`} ref={win.sentinel}>
+                  <td colSpan={colCount}>
+                    <button type="button" className="sx-link" onClick={win.more}>
+                      Show more ({win.left.toLocaleString()} more below)
+                    </button>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
         <div className="sx-hint" style={{ marginTop: 6 }}>
-          {loading ? 'Loading...' : `${rows.sorted.length.toLocaleString()} shown.`} Days are US Eastern. Hover a box to see who logged it and their note.
+          {loading && !data ? 'Loading...' : `${rows.sorted.length.toLocaleString()} shown.`} Days are US Eastern. Hover a box to see who logged it and their note.
         </div>
       </div>
 

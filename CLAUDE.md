@@ -2607,3 +2607,34 @@ of the data still in the database.
 - Bridge route `'qa_only'` still names a dialer event that is not a transfer;
   it is now simply logged and dropped.
 - NOT clicked through in a browser.
+
+### Support desk: a policy opens at once (2026-12-22)
+No migration. Reported as "20 seconds to open a policy". Measured first: the
+policy route answered in ~1.7 s; the rest was the BROWSER.
+- **First Monthly drew every row** (3,400 policies, ~150,000 elements). Opening
+  a policy unmounts the list (all of it torn down) and Back fetched 680 KB and
+  built it again. `components/Support/useRowWindow.js` draws the first 150 rows
+  and more as the reader scrolls (a sentinel row keyed on the limit, plus a
+  "Show more" button). **Only the DRAWING is limited**: filters, sort, counts,
+  Charts and Export still get the whole list (`rows.sorted`), never `win.rows`.
+  Its `resetKey` is tab + search + dates + filters + sort -- NOT the data, or
+  logging one step would throw the reader back to the top. On First Monthly and
+  the Work Log; any new list loaded whole must use it.
+- **Back is instant**: First Monthly keeps its last answer, row count and
+  scroll position in `fmKeep` (`data` / `dataKey` / `limit` / `scroll`), shows
+  them at once and re-reads behind the screen.
+- **`policyCache.js`**: pointing at a row asks for the policy 120 ms later
+  (`warm(id)` on the row / name button), the click reuses that request, the
+  next policy in the list is fetched ahead while one is open, and a policy seen
+  in the last minute shows at once and is re-read. Memory only, 40 policies.
+  `PolicyScreen.load(true)` (the open) accepts an answer under 5 s old; every
+  `load()` after a change always asks the server.
+- **`GET /support/policies/:saleId` is 3 trips, not 7** (1,710 ms -> 409 ms
+  from the dev PC, same 5,669 bytes): everything keyed on the sale id is read
+  TOGETHER WITH the sale; only the customer's other policies, the company and
+  the names wait for it. Reading before `mayTouchSale` is safe -- nothing is
+  sent unless it passes.
+- Two small caches in `routes/support.js`: `agentClients()` (an agent's ticked
+  clients, 30 s, cleared when they are saved; a failed read is never held) and
+  names in `namesOf()` (5 min, found names only).
+- NOT clicked through in a browser.
