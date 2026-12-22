@@ -101,11 +101,14 @@ export const DATASETS = {
       // Payment (Support), mig 373: Y = payment charged
       // by support; N = everything else. Sent by GET /compliance/sales.
       { key: 'support_payment', label: 'Payment (Support)', get: s => (s.support_payment === 'Y' ? 'Y' : 'N') },
+      // Days (Support): the support desk's Days count, only where the payment
+      // is N. Blank for Y. Sent by GET /compliance/sales.
+      { key: 'support_days', label: 'Days (Support)', get: s => (s.support_payment === 'Y' ? '' : (s.support_days_text || '')) },
     ],
     surfaces: {
       // The reference export — every other sales surface converges on this list
       // once a superadmin configures the role.
-      compliance_sales: { columns: ['customer_name', 'customer_phone', 'customer_email', 'reference_no', 'status', 'fronter_name', 'closer_name', 'company_name', 'sale_date', 'cancellation_date', 'paid_days', 'paid_tenure', 'support_payment'] },
+      compliance_sales: { columns: ['customer_name', 'customer_phone', 'customer_email', 'reference_no', 'status', 'fronter_name', 'closer_name', 'company_name', 'sale_date', 'cancellation_date', 'paid_days', 'paid_tenure', 'support_payment', 'support_days'] },
       compliance_queue: { columns: ['customer_name', 'customer_phone', 'reference_no', 'closer_name', 'company_name', 'created_at'] },
       company_sales:    { columns: ['customer_name', 'customer_phone', 'reference_no', 'fronter_name', 'closer_name', 'status', 'plan', 'monthly_payment', 'created_at'] },
       staff_sales:      { columns: ['customer_name', 'customer_phone', 'reference_no', 'status', 'sale_date', 'plan', 'monthly_payment', 'down_payment'] },
@@ -116,7 +119,7 @@ export const DATASETS = {
       // and WHERE — company, fronter, closer — plus both paid-to flags: a payout
       // sheet that cannot say which company or which closer a down payment
       // belongs to cannot be reconciled against anything.
-      payout_sales:     { columns: ['sale_date', 'company_name', 'customer_phone', 'customer_name', 'reference_no', 'client_name', 'fronter_name', 'closer_name', 'down_payment', 'plan', 'status', 'payout_status', 'payout_confirmed', 'paid_to_closer', 'paid_to_partner', 'support_payment'] },
+      payout_sales:     { columns: ['sale_date', 'company_name', 'customer_phone', 'customer_name', 'reference_no', 'client_name', 'fronter_name', 'closer_name', 'down_payment', 'plan', 'status', 'payout_status', 'payout_confirmed', 'paid_to_closer', 'paid_to_partner', 'support_payment', 'support_days'] },
       // manager_sales is DYNAMIC: its default columns come from form_fields at
       // runtime (saleExportColumns), which is why `columns` is empty — an empty
       // surface list means "use the caller's extraColumns". Its headers are

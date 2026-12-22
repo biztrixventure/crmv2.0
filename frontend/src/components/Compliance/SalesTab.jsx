@@ -888,6 +888,9 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                   {/* Y = the support desk marked the payment as charged; not the
                       retention result (mig 373). Everything else is N. */}
                   <Th>Payment (Support)</Th>
+                  {/* The support desk's Days count, from the policy date.
+                      Shown only where the payment is N; blank for Y. */}
+                  <Th>Days (Support)</Th>
                   {isPostDate && <Th>Charge Date</Th>}
                   {isSuperadmin && <Th>DP Status</Th>}
                   {isSuperadmin && <Th>Payout Status</Th>}
@@ -1006,6 +1009,11 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                         style={{ color: s.support_payment === 'Y' ? '#047857' : 'var(--color-text-tertiary)' }}>
                         {s.support_payment === 'Y' ? 'Y' : 'N'}
                       </td>
+                      <td className="px-3 py-1.5 text-xs whitespace-nowrap tabular-nums"
+                        title={s.support_payment === 'Y' ? 'Payment charged by support' : 'Counted from the policy date (US Eastern days)'}
+                        style={{ color: s.support_payment !== 'Y' && s.support_days_text ? 'var(--color-text-secondary)' : 'var(--color-text-tertiary)' }}>
+                        {s.support_payment !== 'Y' && s.support_days_text ? s.support_days_text : '—'}
+                      </td>
                       {isPostDate && (
                         <td className="px-3 py-1.5 text-xs font-semibold" style={{ color: s.charge_at ? '#b45309' : 'var(--color-text-tertiary)' }}>
                           {s.charge_at ? new Date(s.charge_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'}
@@ -1121,7 +1129,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                     </tr>
                     {expanded === s.id && Array.isArray(s.edit_history) && (
                       <tr key={`${s.id}-hist`} style={{ backgroundColor: 'var(--color-bg-secondary)' }}>
-                        <td colSpan={(isPostDate ? 13 : 12) + (isSuperadmin ? 3 : 0)} className="px-5 py-3">
+                        <td colSpan={(isPostDate ? 14 : 13) + (isSuperadmin ? 3 : 0)} className="px-5 py-3">
                           <p className="text-xs font-bold mb-2" style={{ color: 'var(--color-text-secondary)' }}>Audit Trail</p>
                           <div className="space-y-1">
                             {s.edit_history.map((h, i) => (

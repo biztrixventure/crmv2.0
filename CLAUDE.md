@@ -2671,3 +2671,19 @@ No migration. Reported as "switching any support tab takes time".
   = "Charged after N days" (policy date to the day the status became Approved).
   Delinquent's own "days late" still counts from the 1st monthly date.
 - NOT clicked through in a browser.
+
+### Compliance Sales: Days (Support) column (2026-12-23)
+No migration. Records -> Sales has a **Days (Support)** column after Payment
+(Support). `GET /compliance/sales` puts `support_days` (number) and
+`support_days_text` on each row of the page, beside `support_payment`.
+- **Y = blank.** N = the support desk's Days count from the POLICY date
+  (`sale_date`), US Eastern days: "Unpaid for N days" up to today, or "Charged
+  after N days" up to the day the 1st Monthly Status became Approved
+  (`first_monthly_steps` final in `PAID_KEYS`, `done_at`) when the status is
+  Approved but the charged mark is off.
+- Unlike First Monthly, an N row with NO 1st Monthly Status still counts (the
+  operator asked for a count on every N).
+- Export column `support_days` (`exportSpec.js`, `COLUMN_DEPS.sales`), on the
+  compliance and payout sales surfaces. Not sortable or filterable: it is
+  computed per page, not a sale column.
+- NOT clicked through in a browser.
