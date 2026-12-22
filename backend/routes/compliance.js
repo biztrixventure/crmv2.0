@@ -44,7 +44,7 @@ const { onSalesActivityChanged: spiffOnSalesChanged } = require('../utils/spiffM
 const { readonlyAllowedCompanyIds, scopeToCompanies, companyInScope, maskForReadonly, canViewRecordings } = require('../utils/readonlyGovernance');
 const { isPostDateDispo, excludePostDate } = require('../utils/postDate');
 const { statusCountsExact } = require('../utils/statusCounts');
-const { PAID_KEYS: FM_PAID_KEYS } = require('../utils/firstMonthly');
+const { finalGroup: fmFinalGroup } = require('../utils/firstMonthly');
 // A timestamp's day in US Eastern, as YYYY-MM-DD.
 const etDayOf = (v) => new Date(v).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 
@@ -1192,14 +1192,20 @@ router.get('/sales', asyncHandler(async (req, res) => {
         (ch || []).forEach(x => charged.add(x.sale_id));
       }
       // Days (Support): the support desk's own Days count (First Monthly),
-      // from the POLICY date, shown only where the payment is N. A 1st Monthly
-      // Status of Approved stops the count on the day it became Approved;
-      // anything else is still unpaid and counts to today. Days are US Eastern.
+      // from the POLICY date, shown only where the payment is N, and only
+      // where support sees one: a 1st Monthly Status of Approved (counts to
+      // the day it became Approved) or a declined one (counts to today). No
+      // status, Cancelled or Other = no count. Days are US Eastern.
       const paidOn = {};
+      const declined = new Set();
       {
         const { data: st } = await supabaseAdmin.from('first_monthly_steps')
           .select('sale_id, result, done_at').eq('step', 'final').in('sale_id', pageIds);
-        (st || []).forEach(x => { if (FM_PAID_KEYS.includes(x.result) && x.done_at) paidOn[x.sale_id] = etDayOf(x.done_at); });
+        (st || []).forEach(x => {
+          const g = x.result ? fmFinalGroup(x.result) : null;
+          if (g === 'approved' && x.done_at) paidOn[x.sale_id] = etDayOf(x.done_at);
+          else if (g === 'declined') declined.add(x.sale_id);
+        });
       }
       const todayEt = etDayOf(new Date());
       for (const s of enriched) {
@@ -1209,15 +1215,13 @@ router.get('/sales', asyncHandler(async (req, res) => {
         s.support_days = null;
         s.support_days_text = '';
         const from = String(s.sale_date || '').slice(0, 10);
-        if (s.support_payment === 'N' && /^\d{4}-\d{2}-\d{2}$/.test(from)) {
+        if (s.support_payment === 'N' && (paidOn[s.id] || declined.has(s.id)) && /^\d{4}-\d{2}-\d{2}$/.test(from)) {
           const to = paidOn[s.id] || todayEt;
           const n = Math.max(0, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000));
           if (Number.isFinite(n)) {
-            const d = `${n} day${n === 1 ? '' : 's'}`;
+            // The number alone: the operator did not want the wording.
             s.support_days = n;
-            s.support_days_text = paidOn[s.id]
-              ? (n > 0 ? `Charged after ${d}` : 'Charged on the policy date')
-              : (n > 0 ? `Unpaid for ${d}` : 'Unpaid since today');
+            s.support_days_text = String(n);
           }
         }
       }

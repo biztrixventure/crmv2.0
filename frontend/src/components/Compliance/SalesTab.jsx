@@ -1009,8 +1009,8 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                         style={{ color: s.support_payment === 'Y' ? '#047857' : 'var(--color-text-tertiary)' }}>
                         {s.support_payment === 'Y' ? 'Y' : 'N'}
                       </td>
-                      <td className="px-3 py-1.5 text-xs whitespace-nowrap tabular-nums"
-                        title={s.support_payment === 'Y' ? 'Payment charged by support' : 'Counted from the policy date (US Eastern days)'}
+                      <td className="px-3 py-1.5 text-xs text-center whitespace-nowrap tabular-nums"
+                        title={s.support_payment === 'Y' ? 'Payment charged by support' : 'Days counted from the policy date, as on the support desk'}
                         style={{ color: s.support_payment !== 'Y' && s.support_days_text ? 'var(--color-text-secondary)' : 'var(--color-text-tertiary)' }}>
                         {s.support_payment !== 'Y' && s.support_days_text ? s.support_days_text : '—'}
                       </td>

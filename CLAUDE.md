@@ -2675,15 +2675,13 @@ No migration. Reported as "switching any support tab takes time".
 ### Compliance Sales: Days (Support) column (2026-12-23)
 No migration. Records -> Sales has a **Days (Support)** column after Payment
 (Support). `GET /compliance/sales` puts `support_days` (number) and
-`support_days_text` on each row of the page, beside `support_payment`.
-- **Y = blank.** N = the support desk's Days count from the POLICY date
-  (`sale_date`), US Eastern days: "Unpaid for N days" up to today, or "Charged
-  after N days" up to the day the 1st Monthly Status became Approved
-  (`first_monthly_steps` final in `PAID_KEYS`, `done_at`) when the status is
-  Approved but the charged mark is off.
-- Unlike First Monthly, an N row with NO 1st Monthly Status still counts (the
-  operator asked for a count on every N).
-- Export column `support_days` (`exportSpec.js`, `COLUMN_DEPS.sales`), on the
-  compliance and payout sales surfaces. Not sortable or filterable: it is
-  computed per page, not a sale column.
+`support_days_text` (the same number as text) on each row of the page.
+- **A NUMBER ONLY, no wording** (operator's call), and only where the support
+  desk's First Monthly Days column shows one: Payment (Support) is N AND the
+  1st Monthly Status is declined (policy date to today) or Approved (policy
+  date to the day it became Approved, `done_at`). `finalGroup()` decides.
+- Blank: Payment Y, no status yet, status "Cancelled" / "Other" / retired.
+- Days are US Eastern, from `sale_date`.
+- Export column `support_days` (`exportSpec.js`, `COLUMN_DEPS.sales`). Not
+  sortable or filterable: it is computed per page, not a sale column.
 - NOT clicked through in a browser.
