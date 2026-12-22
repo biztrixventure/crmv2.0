@@ -202,9 +202,10 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
   const fus = followUps || await loadFollowUps();
   const steps_ = stepsOf(fus);
   const dateCol = by === 'policy' ? 'sale_date' : 'form_data->>Monthly_Date';
-  const sales = [];
-  for (let p = 0; p < 10; p++) {
-    let q = excludePostDate(supabaseAdmin.from('sales').select(SALE_COLS))
+  // One page of 1,000. The first page also counts the list, so the pages after
+  // it are read side by side instead of one after another.
+  const pageOf = (p, counted) => {
+    let q = excludePostDate(supabaseAdmin.from('sales').select(SALE_COLS, counted ? { count: 'exact' } : undefined))
       .in('status', LIST_STATUSES)
       .gte(dateCol, from).lte(dateCol, to);
     if (Array.isArray(clients)) q = q.in('client_name', clients);
@@ -215,21 +216,29 @@ async function listFirstMonthly({ clients = null, from, to, today, client = '', 
       if (digits.length >= 4 && digits.length === search.replace(/[\s()+.-]/g, '').length) q = q.ilike('customer_phone', `%${digits}%`);
       else if (safe) q = q.or(`customer_name.ilike.%${safe}%,reference_no.ilike.%${safe}%,policy_number.ilike.%${safe}%`);
     }
-    const { data, error } = await q
-      .order(dateCol, { ascending: true }).order('id', { ascending: true })
+    return q.order(dateCol, { ascending: true }).order('id', { ascending: true })
       .range(p * 1000, p * 1000 + 999);
-    if (error) throw new Error(error.message);
-    sales.push(...(data || []));
-    if (!data || data.length < 1000) break;
+  };
+  const first = await pageOf(0, true);
+  if (first.error) throw new Error(first.error.message);
+  const sales = [...(first.data || [])];
+  if (sales.length === 1000) {
+    const pages = Math.min(10, Math.ceil((first.count || 0) / 1000));
+    const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => pageOf(i + 1, false)));
+    for (const r of rest) {
+      if (r.error) throw new Error(r.error.message);
+      sales.push(...(r.data || []));
+    }
   }
   // A free-text Monthly_Date ("15th") sorts inside an ISO range by accident.
   const rows = sales.filter(s => ISO_DAY.test(String(s.monthly_date || '')));
 
   const stepsBy = {};
   const ids = rows.map(r => r.id);
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await supabaseAdmin.from('first_monthly_steps')
-      .select('*').in('sale_id', ids.slice(i, i + 200));
+  const idChunks = [];
+  for (let i = 0; i < ids.length; i += 200) idChunks.push(ids.slice(i, i + 200));
+  const stepChunks = await Promise.all(idChunks.map(c => supabaseAdmin.from('first_monthly_steps').select('*').in('sale_id', c)));
+  for (const { data, error } of stepChunks) {
     if (error) throw new Error(error.message);
     (data || []).forEach(s => { (stepsBy[s.sale_id] = stepsBy[s.sale_id] || {})[s.step] = s; });
   }

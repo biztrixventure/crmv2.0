@@ -15,6 +15,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Search, RefreshCw, Download } from 'lucide-react';
 import client from '../../api/client';
+import { peekList, getList } from './listCache';
 import { warm } from './policyCache';
 import { todayET } from '../../utils/timezone';
 import SxDateRange, { RANGE_PRESETS } from './SxDateRange';
@@ -37,22 +38,26 @@ export default function WorkLog({ onOpenSale, onExport, keep = {}, everyone: all
   const [range, setRange] = useState(keep.range || last7());
   const [searchInput, setSearchInput] = useState(keep.search || '');
   const [search, setSearch] = useState(keep.search || '');
-  const [data, setData] = useState(null);
+  // What was read before shows at once; it is re-read behind the screen.
+  const logParams = (rg) => ({
+    date_from: rg.from || undefined, date_to: rg.to || undefined,
+    all_dates: (rg.from || rg.to) ? undefined : 1, all: allAgents ? 1 : undefined,
+  });
+  const [data, setData] = useState(() => peekList('support/worklog', logParams(keep.range || last7())) || null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   keep.range = range; keep.search = search;
 
   const load = useCallback(async () => {
+    const params = {
+      date_from: range.from || undefined, date_to: range.to || undefined,
+      all_dates: (range.from || range.to) ? undefined : 1, all: allAgents ? 1 : undefined,
+    };
+    const held = peekList('support/worklog', params);
+    if (held) setData(held);
     setLoading(true); setError('');
     try {
-      const anyDate = !!(range.from || range.to);
-      const r = await client.get('support/worklog', {
-        params: {
-          date_from: range.from || undefined, date_to: range.to || undefined,
-          all_dates: anyDate ? undefined : 1, all: allAgents ? 1 : undefined,
-        },
-      });
-      setData(r.data);
+      setData(await getList('support/worklog', params));
     } catch (e) {
       setError(errText(e, 'Could not load the work log.'));
     } finally { setLoading(false); }

@@ -12,6 +12,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Search, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 import client from '../../api/client';
+import { peekList, getList } from './listCache';
 import { PolicyGrid, Legend, policyFacetLabel } from './SupportWorkspace';
 import { SortTh, useClientSort, usePolicyFilters } from './sxSort';
 import ChartsButton from './SxCharts';
@@ -44,24 +45,28 @@ export default function ClientPolicies({ me, onOpenSale }) {
 
   const loadClients = useCallback(async () => {
     try {
-      const r = await client.get('support/active-clients');
-      setClients(r.data.clients || []);
+      const held = peekList('support/active-clients');
+      if (held) setClients(held.clients || []);
+      const d = await getList('support/active-clients');
+      setClients(d.clients || []);
     } catch (e) { setClients([]); setError(errText(e, 'Could not load the clients.')); }
   }, []);
   useEffect(() => { loadClients(); }, [loadClients]);
 
   const load = useCallback(async () => {
     const id = ++reqId.current;
+    const params = {
+      view, page, limit: PAGE, search: search || undefined,
+      client: picked || undefined, clients_active: 'true', f: pf.param,
+      ...(serverSort ? { sort: serverSort.key, dir: serverSort.dir } : {}),
+    };
+    // What was read before shows at once; it is re-read behind the screen.
+    const held = peekList('support/policies', params);
+    if (held) { setRows(held.policies || []); setTotal(held.total || 0); }
     setLoading(true); setError('');
     try {
-      const r = await client.get('support/policies', {
-        params: {
-          view, page, limit: PAGE, search: search || undefined,
-          client: picked || undefined, clients_active: 'true', f: pf.param,
-          ...(serverSort ? { sort: serverSort.key, dir: serverSort.dir } : {}),
-        },
-      });
-      if (id === reqId.current) { setRows(r.data.policies || []); setTotal(r.data.total || 0); }
+      const d = await getList('support/policies', params);
+      if (id === reqId.current) { setRows(d.policies || []); setTotal(d.total || 0); }
     } catch (e) {
       if (id === reqId.current) { setRows([]); setTotal(0); setError(errText(e, 'Could not load the policies.')); }
     } finally {

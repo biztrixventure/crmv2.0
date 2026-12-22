@@ -17,6 +17,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Download } from 'lucide-react';
 import client from '../../api/client';
+import { peekList, getList } from './listCache';
 import { warm } from './policyCache';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
 import ChartsButton from './SxCharts';
@@ -45,16 +46,16 @@ const lateText = (n) => (n == null ? '' : `${n} day${n === 1 ? '' : 's'} late`);
 
 export default function Delinquent({ me, canWork = false, onOpenSale, onExport }) {
   const [edit, setEdit] = useState(null);
-  const [data, setData] = useState(null);
+  // What was read before shows at once; it is re-read behind the screen.
+  const [data, setData] = useState(() => peekList('support/delinquent') || null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const r = await client.get('support/delinquent');
-      setData(r.data);
-    } catch (e) { setData(null); setError(errText(e, 'Could not load the delinquent list.')); }
+      setData(await getList('support/delinquent'));
+    } catch (e) { if (!peekList('support/delinquent')) setData(null); setError(errText(e, 'Could not load the delinquent list.')); }
     finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);

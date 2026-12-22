@@ -33,12 +33,14 @@
 // list with no tab strip, read-only, and an Agent column because the server
 // hands a viewer every agent's cases. Nothing is re-implemented there.
 // ============================================================================
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { Search, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import PolicyScreen from './PolicyScreen';
-import { warm, prefetchPolicy } from './policyCache';
+import { warm, prefetchPolicy, forgetPolicy } from './policyCache';
+import { peekList, getList, putList, warmList, setListOwner } from './listCache';
+import { useAuth } from '../../contexts/AuthContext';
 import FirstMonthly from './FirstMonthly';
 import TaggedClosers from './TaggedClosers';
 import WorkLog from './WorkLog';
@@ -121,6 +123,40 @@ export const policyFacetLabel = (k, key) => {
 const NO_ROWS = [];
 const CASE_PAGE = 200;                                // the server's ceiling for one request
 
+// A case list is read WHOLE (it is filtered and sorted in the browser), in
+// requests of 200. The loop advances by the rows RECEIVED, never by the size
+// asked for. The drained list is kept under its own name in listCache.
+const CASES_ALL = 'support/cases#whole';
+// A read started by pointing at the tab is taken over by the click, once. Two
+// ordinary reads are never shared: a reload after a change must not be handed
+// a read that began before it.
+const warming = new Map();                            // key -> the read on its way
+function drainCases(params, warm = false) {
+  const key = JSON.stringify(params);
+  if (warming.has(key)) {
+    const p = warming.get(key);
+    if (!warm) warming.delete(key);
+    return p;
+  }
+  const run = (async () => {
+    const all = [];
+    for (let p = 1; p <= 25; p++) {
+      const r = await client.get('support/cases', { params: { ...params, page: p, limit: CASE_PAGE } });
+      const got = r.data.cases || [];
+      all.push(...got);
+      if (!got.length || got.length < (r.data.limit || CASE_PAGE) || all.length >= (r.data.total || 0)) break;
+    }
+    const data = { rows: all };
+    putList(CASES_ALL, params, data);
+    return data;
+  })();
+  if (warm) {
+    warming.set(key, run);
+    run.catch(() => {}).finally(() => { if (warming.get(key) === run) warming.delete(key); });
+  }
+  return run;
+}
+
 const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const monthStartIso = () => `${todayIso().slice(0, 8)}01`;
 
@@ -139,6 +175,9 @@ export function Legend({ outcomes, colors }) {
 
 export default function SupportWorkspace({ fixedView = null, me: meProp = null }) {
   const embedded = !!fixedView;
+  // The kept lists belong to the person signed in; another person starts with none.
+  const { user } = useAuth();
+  if (setListOwner(user?.id)) forgetPolicy();
   const [me, setMe] = useState(meProp);
   const [meError, setMeError] = useState('');
   const [view, setView] = useState(fixedView || 'cancelled');
@@ -182,43 +221,74 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // What this tab asks the server for: [list, params]. null = the tab loads itself.
+  const req = useMemo(() => {
+    if (kind === 'stats') return ['support/reports', { date_from: range.from, date_to: range.to }];
+    if (kind === 'policies') {
+      return ['support/policies', {
+        view, page, limit: PAGE, search: search || undefined, client: clientFilter || undefined, f: pf.param,
+        ...(serverSort ? { sort: serverSort.key, dir: serverSort.dir } : {}),
+      }];
+    }
+    if (kind === 'cases') return [CASES_ALL, { view, all: embedded ? 1 : undefined }];
+    return null;
+    // serverSort is derived from sort; its key + dir are the real inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind, view, page, search, clientFilter, range.from, range.to, serverSort?.key, serverSort?.dir, embedded, pf.param]);
+  const reqKey = req ? JSON.stringify(req) : '';
+
+  const show = useCallback((k, d) => {
+    if (k === 'stats') setStats(d);
+    else if (k === 'policies') { setRows(d.policies || []); setTotal(d.total || 0); }
+    else { setRows(d.rows || []); setTotal((d.rows || []).length); }
+  }, []);
+
+  // A tab read before shows what it held BEFORE the first paint (no blank
+  // list, no wait); `load` below then reads it again behind the screen.
+  useLayoutEffect(() => {
+    if (!req) return;
+    const held = peekList(req[0], req[1]);
+    if (held) show(kind, held);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reqKey]);
+
   const load = useCallback(async () => {
-    if (!me) return;
-    if (kind === 'fm' || kind === 'del' || kind === 'tags' || kind === 'log') return;   // these load themselves
+    if (!me || !req) return;
     const id = ++reqId.current;
     setLoading(true); setError('');
-    const sortParams = serverSort ? { sort: serverSort.key, dir: serverSort.dir } : {};
     try {
-      if (kind === 'stats') {
-        const r = await client.get('support/reports', { params: { date_from: range.from, date_to: range.to } });
-        if (id === reqId.current) setStats(r.data);
-      } else if (kind === 'policies') {
-        const r = await client.get('support/policies', {
-          params: { view, page, limit: PAGE, search: search || undefined, client: clientFilter || undefined, f: pf.param, ...sortParams },
-        });
-        if (id === reqId.current) { setRows(r.data.policies || []); setTotal(r.data.total || 0); }
-      } else {
-        // The whole list, not a page: it is filtered and sorted in the browser.
-        // The loop advances by the rows RECEIVED, never by the size asked for.
-        const all = [];
-        for (let p = 1; p <= 25; p++) {
-          const r = await client.get('support/cases', { params: { view, page: p, limit: CASE_PAGE, all: embedded ? 1 : undefined } });
-          const got = r.data.cases || [];
-          all.push(...got);
-          if (!got.length || got.length < (r.data.limit || CASE_PAGE) || all.length >= (r.data.total || 0)) break;
-        }
-        if (id === reqId.current) { setRows(all); setTotal(all.length); }
-      }
+      const d = kind === 'cases' ? await drainCases(req[1]) : await getList(req[0], req[1]);
+      if (id === reqId.current) show(kind, d);
     } catch (e) {
-      if (id === reqId.current) { setRows([]); setTotal(0); setError(errText(e, 'Could not load the list.')); }
+      if (id === reqId.current) {
+        // A failed re-read keeps what is on screen; only an empty tab says so alone.
+        if (!peekList(req[0], req[1])) { if (kind === 'stats') setStats(null); else { setRows([]); setTotal(0); } }
+        setError(errText(e, 'Could not load the list.'));
+      }
     } finally {
       if (id === reqId.current) setLoading(false);
     }
-    // serverSort is derived from sort; its key + dir are the real inputs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me, kind, view, page, search, clientFilter, range.from, range.to, serverSort?.key, serverSort?.dir, embedded, pf.param]);
+  }, [me, reqKey, show]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Pointing at a tab asks for its list before the click.
+  const warmTab = (v) => {
+    if (!me || v.key === view) return;
+    if (v.kind === 'policies') warmList('support/policies', { view: v.key, page: 1, limit: PAGE, search: search || undefined, client: clientFilter || undefined });
+    else if (v.kind === 'cases') { const p = { view: v.key, all: embedded ? 1 : undefined }; if (!peekList(CASES_ALL, p)) drainCases(p, true).catch(() => {}); }
+    else if (v.kind === 'fm') warmList('support/first-monthly', { view: 'all' });
+    else if (v.kind === 'tags') warmList('support/tags/sent', { all: embedded ? 1 : undefined });
+    else if (v.kind === 'stats') warmList('support/reports', { date_from: range.from, date_to: range.to });
+  };
+  // First Monthly is the heaviest list and the one worked all day: it is read
+  // a moment after the desk opens, so its first click does not wait either.
+  useEffect(() => {
+    if (!me || embedded) return undefined;
+    const t = setTimeout(() => warmList('support/first-monthly', { view: 'all' }), 1500);
+    return () => clearTimeout(t);
+  }, [me, embedded]);
   // A new filter starts on its first page.
   useEffect(() => { setPage(1); }, [pf.param]);
   // A follow-up coming due, or a closer finishing a tag, arrives as a
@@ -269,7 +339,7 @@ export default function SupportWorkspace({ fixedView = null, me: meProp = null }
       {!embedded && <SupportColorStyle colors={me.colors} />}
       {!embedded && <div className="sx-tabstrip" role="tablist" aria-label="Support lists">
         {VIEWS.map((v) => (
-          <button key={v.key} type="button" role="tab" aria-selected={view === v.key} className="sx-tab" onClick={() => pickView(v.key)}>
+          <button key={v.key} type="button" role="tab" aria-selected={view === v.key} className="sx-tab" onClick={() => pickView(v.key)} onMouseEnter={() => warmTab(v)} onFocus={() => warmTab(v)}>
             {v.key === 'cancelled' && <Search size={14} />}{v.label}
             {view === v.key && v.kind !== 'stats' && v.kind !== 'fm' && v.kind !== 'del' && v.kind !== 'tags' && v.kind !== 'log' && <span className="sx-count">({shownTotal.toLocaleString()})</span>}
           </button>

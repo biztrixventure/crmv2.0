@@ -42,6 +42,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import { useRowWindow } from './useRowWindow';
 import { warm } from './policyCache';
+import { peekList, getList } from './listCache';
 import { RefreshCw, Search, Download, PhoneCall, PhoneOutgoing, MessageSquarePlus, FilePen } from 'lucide-react';
 import client from '../../api/client';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
@@ -86,28 +87,32 @@ const cellText = (s) => {
   return typeof w === 'function' ? w(s) : (w || '');
 };
 
-// Days between the 1st monthly date and what happened to the payment.
-//   approved: the day the status became Approved minus the monthly date
-//             (how long after the date the payment was charged);
-//   declined: today minus the monthly date (how long the payment is late).
+// Days between the POLICY date (the sale date) and what happened to the payment.
+//   approved: the day the status became Approved minus the policy date
+//             (how long after the sale the payment was charged);
+//   declined: today minus the policy date (how long the policy has gone unpaid).
 // "Cancelled" and "Other" say nothing about a charge, so they count nothing.
 const NO_DAYS = ['refund_request', 'other'];
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const dayGap = (a, b) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000);
+const FM_URL = 'support/first-monthly';
+// A bare YYYY-MM-DD moved by whole days (UTC maths on a date, no clock).
+const shiftDay = (d, n) => (ISO_DAY.test(d || '') ? new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10) : '');
 const plural = (n) => `${n} day${n === 1 ? '' : 's'}`;
 const daysInfo = (r, today) => {
   const s = r.steps?.final;
-  if (!s || s.state !== 'done' || !ISO_DAY.test(r.monthly_date || '') || NO_DAYS.includes(s.result)) return null;
+  const from = String(r.sale_date || '').slice(0, 10);          // the policy date
+  if (!s || s.state !== 'done' || !ISO_DAY.test(from) || NO_DAYS.includes(s.result)) return null;
   const tone = fmTone(s.result);
   if (tone === 'fm-paid') {
     const on = etDay(s.done_at);
     if (!on) return null;
-    const n = dayGap(on, r.monthly_date);
-    return { n, tone, text: n > 0 ? `Charged ${plural(n)} after` : n === 0 ? 'Charged on the date' : `Charged ${plural(-n)} before` };
+    const n = Math.max(0, dayGap(on, from));
+    return { n, tone, text: n > 0 ? `Charged after ${plural(n)}` : 'Charged on the policy date' };
   }
   if (tone === 'fm-declined') {
-    const n = dayGap(today, r.monthly_date);
-    return n > 0 ? { n, tone, text: `${plural(n)} late` } : { n: 0, tone: '', text: 'Not late yet' };
+    const n = Math.max(0, dayGap(today, from));
+    return { n, tone, text: n > 0 ? `Unpaid for ${plural(n)}` : 'Declined on the policy date' };
   }
   return null;
 };
@@ -149,10 +154,12 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
   const [statusRange, setStatusRange] = useState(kept.statusRange || { from: '', to: '' });
   const [searchInput, setSearchInput] = useState(kept.search || '');
   const [search, setSearch] = useState(kept.search || '');
-  // The list as it was when a policy was opened on top of it: shown at once on
-  // the way back, then re-read behind the screen (the load below still runs).
-  const paramKey = JSON.stringify([view, range.from, range.to, search]);
-  const [data, setData] = useState(() => (kept.dataKey === paramKey ? kept.data || null : null));
+  // ONE read feeds every tab: the server sends the whole list and each row
+  // says which tabs it is on, so changing tab asks nothing. What was read
+  // before shows at once (listCache) and is re-read behind the screen.
+  const params = useMemo(() => ({ view: 'all', date_from: range.from || undefined, date_to: range.to || undefined, search: search || undefined }),
+    [range.from, range.to, search]);
+  const [data, setData] = useState(() => peekList(FM_URL, params) || null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [edit, setEdit] = useState(null);                        // the step being logged
@@ -171,21 +178,18 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
 
   const load = useCallback(async () => {
     const id = ++reqId.current;
+    const held = peekList(FM_URL, params);
+    if (held) setData(held);
     setLoading(true); setError('');
     try {
-      const r = await client.get('support/first-monthly', {
-        params: { view, date_from: range.from || undefined, date_to: range.to || undefined, search: search || undefined },
-      });
-      if (id === reqId.current) {
-        setData(r.data);
-        if (keep) { keep.data = r.data; keep.dataKey = JSON.stringify([view, range.from, range.to, search]); }
-      }
+      const d = await getList(FM_URL, params);
+      if (id === reqId.current) setData(d);
     } catch (e) {
-      if (id === reqId.current) { setData(null); setError(errText(e, 'Could not load the first-monthly list.')); }
+      if (id === reqId.current) { if (!held) setData(null); setError(errText(e, 'Could not load the first-monthly list.')); }
     } finally {
       if (id === reqId.current) setLoading(false);
     }
-  }, [view, range.from, range.to, search]);
+  }, [params]);
 
   useEffect(() => { load(); }, [load]);
   useLiveRefresh(LIVE_TYPES, load, { enabled: !edit && !noteFor && !dateFor });
@@ -198,15 +202,29 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
   // and the rows left always agree.
   // Status date: a policy with no status yet has no such day, so it drops out.
   const byStatusDay = !!(statusRange.from || statusRange.to);
-  const loaded = useMemo(() => {
+  const onTab = useMemo(() => {
     const all = data?.policies || NO_ROWS;
+    if (view === 'all') return all;
+    if (view === 'charged') return all.filter((r) => r.payment_charged);
+    if (view !== 'due') return all.filter((r) => r.group === view);
+    // "Due today": the server marks the rows (`due`). An answer without the
+    // mark is judged by the same rule: a step is due, and -- when no policy
+    // dates are picked -- the monthly date is within a week of today.
+    const t = data?.today || '';
+    const lo = shiftDay(t, -7), hi = shiftDay(t, 7);
+    const windowed = !data?.range;
+    return all.filter((r) => (typeof r.due === 'boolean' ? r.due
+      : r.needs_action && (!windowed || (String(r.monthly_date) >= lo && String(r.monthly_date) <= hi))));
+  }, [data, view]);
+  const loaded = useMemo(() => {
+    const all = onTab;
     if (!byStatusDay) return all;
     return all.filter((r) => {
       const s = r.steps?.final;
       const d = s?.state === 'done' ? etDay(s.done_at) : '';
       return !!d && (!statusRange.from || d >= statusRange.from) && (!statusRange.to || d <= statusRange.to);
     });
-  }, [data, byStatusDay, statusRange.from, statusRange.to]);
+  }, [onTab, byStatusDay, statusRange.from, statusRange.to]);
   const COLS = [
     ['policy_date', 'Policy date'], ['monthly', '1st Monthly date'], ['phone', 'CLI'], ['customer', 'Customer'],
     ['client', 'Client'], ['policy', 'Policy #'], ['status', 'Status'],
@@ -337,13 +355,13 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
           {' '}A declined status on an active policy is on Declined: call them. If the policy is cancelled it is not on Due today or
           Declined; it moves to Delinquent (the button beside All). The date under a 1st Monthly Status is the day it was last changed.
           {' '}<b>(file)</b> = from the uploaded payment report.
-          {' '}<b>Days</b>: for a declined payment, how many days it is late (1st monthly date to today); for an approved one, how many days after the 1st monthly date it was charged (the day the status became Approved).
+          {' '}<b>Days</b>: counted from the policy date. For a declined payment, how many days the policy has gone unpaid (policy date to today); for an approved one, how many days after the policy date it was charged (the day the status became Approved).
           {' '}<b>Charged by support</b>: tick it when support has charged the payment; every ticked policy is on the Charged by support tab.
           {' '}Click any column name to filter or sort by it. <b>Follow-up calls</b> = calls you made to the customer.
         </div>
         {byStatusDay && (
           <div className="sx-note" style={{ marginBottom: 6 }}>
-            Status date: {loaded.length.toLocaleString()} of {(data?.policies || NO_ROWS).length.toLocaleString()} on this tab had their 1st Monthly Status
+            Status date: {loaded.length.toLocaleString()} of {onTab.length.toLocaleString()} on this tab had their 1st Monthly Status
             changed in the dates you picked. The numbers on the tabs count every policy.{' '}
             <button type="button" className="sx-link" onClick={() => setStatusRange({ from: '', to: '' })}>Clear status date</button>
           </div>
@@ -433,7 +451,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
                       const d = daysInfo(r, today);
                       return (
                         <td className={`nowrap ${d?.tone || ''}`}
-                          title={d ? (d.tone === 'fm-paid' ? 'From the 1st monthly date to the day the status became Approved' : 'From the 1st monthly date to today') : ''}>
+                          title={d ? (d.tone === 'fm-paid' ? 'From the policy date to the day the status became Approved' : 'From the policy date to today') : ''}>
                           {d ? d.text : ''}
                         </td>
                       );

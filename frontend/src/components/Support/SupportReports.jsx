@@ -23,6 +23,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw, Download, Save } from 'lucide-react';
 import client from '../../api/client';
+import { peekList, getList, setListOwner } from './listCache';
+import { forgetPolicy } from './policyCache';
+import { useAuth } from '../../contexts/AuthContext';
 import { logClientExport } from '../../utils/exportSpec';
 import PolicyScreen from './PolicyScreen';
 import FirstMonthly from './FirstMonthly';
@@ -103,6 +106,9 @@ const AGENT_COLS = [
 ];
 
 export default function SupportReports() {
+  // The kept lists belong to the person signed in; another person starts with none.
+  const { user } = useAuth();
+  if (setListOwner(user?.id)) forgetPolicy();
   const [me, setMe] = useState(null);
   const [meError, setMeError] = useState('');
   const [tab, setTab] = useState('report');
@@ -124,15 +130,19 @@ export default function SupportReports() {
   }, []);
 
   const loadReport = useCallback(async () => {
-    const r = await client.get('support/reports', {
-      params: { date_from: range.from, date_to: range.to, agent_id: agentFilter || undefined },
-    });
-    setReport(r.data);
+    // What was read before shows at once; it is re-read behind the screen.
+    const params = { date_from: range.from, date_to: range.to, agent_id: agentFilter || undefined };
+    const held = peekList('support/reports', params);
+    if (held) setReport(held);
+    setReport(await getList('support/reports', params));
   }, [range.from, range.to, agentFilter]);
   const loadAgents = useCallback(async () => {
-    const [a, c] = await Promise.all([client.get('support/agents'), client.get('support/clients')]);
-    setAgents(a.data.agents || []);
-    setAllClients(c.data.clients || []);
+    const ha = peekList('support/agents'), hc = peekList('support/clients');
+    if (ha) setAgents(ha.agents || []);
+    if (hc) setAllClients(hc.clients || []);
+    const [a, c] = await Promise.all([getList('support/agents'), getList('support/clients')]);
+    setAgents(a.agents || []);
+    setAllClients(c.clients || []);
   }, []);
 
   const load = useCallback(async () => {

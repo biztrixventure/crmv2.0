@@ -14,6 +14,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Search, RefreshCw, Clock, CheckCircle2 } from 'lucide-react';
 import client from '../../api/client';
+import { peekList, getList } from './listCache';
 import { warm } from './policyCache';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import { PickTh, useClientSort, useColumnFilters } from './sxSort';
@@ -41,17 +42,21 @@ export default function TaggedClosers({ onOpenSale, keep = {}, everyone: allAgen
   const [view, setView] = useState(keep.view || 'all');
   const [searchInput, setSearchInput] = useState(keep.search || '');
   const [search, setSearch] = useState(keep.search || '');
-  const [data, setData] = useState(null);
+  // What was read before shows at once; it is re-read behind the screen.
+  const tagParams = (v) => ({ status: v === 'all' ? undefined : v, all: allAgents ? 1 : undefined });
+  const [data, setData] = useState(() => peekList('support/tags/sent', tagParams(keep.view || 'all')) || null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState('');
   keep.view = view; keep.search = search;
 
   const load = useCallback(async () => {
+    const params = { status: view === 'all' ? undefined : view, all: allAgents ? 1 : undefined };
+    const held = peekList('support/tags/sent', params);
+    if (held) setData(held);
     setLoading(true); setError('');
     try {
-      const r = await client.get('support/tags/sent', { params: { status: view === 'all' ? undefined : view, all: allAgents ? 1 : undefined } });
-      setData(r.data);
+      setData(await getList('support/tags/sent', params));
     } catch (e) {
       setError(errText(e, 'Could not load the tagged closers.'));
     } finally { setLoading(false); }

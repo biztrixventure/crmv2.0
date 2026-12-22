@@ -1146,12 +1146,14 @@ router.post('/cancel-requests/:id/decide', gate(async (req, res, access) => {
 async function chargedMap(saleIds) {
   const out = {};
   const ids = [...new Set((saleIds || []).filter(Boolean))];
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await supabaseAdmin.from('support_payment_charged')
-      .select('sale_id, updated_by, updated_at').eq('charged', true).in('sale_id', ids.slice(i, i + 200));
-    if (error) return out;                    // backend ahead of 373: nobody is marked
-    (data || []).forEach(x => { out[x.sale_id] = x; });
-  }
+  // The chunks are read side by side: one after another, a long list waited
+  // on a round trip per 200 policies.
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200));
+  const got = await Promise.all(chunks.map(c => supabaseAdmin.from('support_payment_charged')
+    .select('sale_id, updated_by, updated_at').eq('charged', true).in('sale_id', c)));
+  if (got.some(g => g.error)) return {};      // backend ahead of 373: nobody is marked
+  got.forEach(g => (g.data || []).forEach(x => { out[x.sale_id] = x; }));
   const names = await namesOf(Object.values(out).map(x => x.updated_by));
   Object.values(out).forEach(x => { x.by_name = names[x.updated_by] || null; });
   return out;
@@ -1490,17 +1492,27 @@ router.get('/first-monthly', gate(async (req, res, access) => {
       client: String(req.query.client || '').trim(), search: String(req.query.search || '').trim(),
     });
   } catch (e) { return res.status(500).json({ error: e.message }); }
-  const names = await namesOf(rows.flatMap(r => stepKeys.map(k => r.steps[k].agent_id)));
+  // Names, notes and the charged marks do not depend on each other: read together.
+  const idChunks = [];
+  {
+    const ids = rows.map(r => r.id);
+    for (let i = 0; i < ids.length; i += 200) idChunks.push(ids.slice(i, i + 200));
+  }
+  const [names, noteChunks, chargedBy] = await Promise.all([
+    namesOf(rows.flatMap(r => stepKeys.map(k => r.steps[k].agent_id))),
+    Promise.all(idChunks.map(c => supabaseAdmin.from('support_notes')
+      .select('sale_id, kind, note, agent_id, created_at').in('sale_id', c)
+      .order('created_at', { ascending: false }).limit(2000))),
+    chargedMap(rows.map(r => r.id)),
+  ]);
   rows.forEach(r => stepKeys.forEach(k => { r.steps[k].agent_name = names[r.steps[k].agent_id] || null; }));
   // The latest comment / policy-update line on each policy (mig 365). A missing
   // table (backend ahead of 365) reads as none.
   const noteBy = {};
   {
-    const ids = rows.map(r => r.id);
-    for (let i = 0; i < ids.length; i += 200) {
-      const { data: ns } = await supabaseAdmin.from('support_notes')
-        .select('sale_id, kind, note, agent_id, created_at').in('sale_id', ids.slice(i, i + 200))
-        .order('created_at', { ascending: false }).limit(2000);
+    // A policy's notes are all in ONE chunk (chunks hold different policies),
+    // newest first, so the first one met is its latest.
+    for (const { data: ns } of noteChunks) {
       (ns || []).forEach(n => {
         const cur = (noteBy[n.sale_id] = noteBy[n.sale_id] || { count: 0, last: null, follow_ups: 0, last_follow_up: null });
         cur.count++; if (!cur.last) cur.last = n;
@@ -1517,13 +1529,14 @@ router.get('/first-monthly', gate(async (req, res, access) => {
     });
   }
   // "Payment charged by support" (mig 373): its own tab, whatever the status.
-  {
-    const chargedBy = await chargedMap(rows.map(r => r.id));
-    rows.forEach(r => { r.payment_charged = chargedOut(chargedBy[r.id]); });
-  }
+  rows.forEach(r => { r.payment_charged = chargedOut(chargedBy[r.id]); });
   const chargedRows = rows.filter(r => r.payment_charged);
-  const due = rows.filter(r => r.needs_action
-    && (byPolicy || (String(r.monthly_date) >= dueFrom && String(r.monthly_date) <= dueTo)));
+  // Each row says whether it is on "Due today", so a screen holding the whole
+  // list (view=all) can change tab without asking again.
+  rows.forEach(r => {
+    r.due = !!(r.needs_action && (byPolicy || (String(r.monthly_date) >= dueFrom && String(r.monthly_date) <= dueTo)));
+  });
+  const due = rows.filter(r => r.due);
   const inGroup = (g) => rows.filter(r => r.group === g);
   res.json({
     // null = no policy dates were picked: the default working window.

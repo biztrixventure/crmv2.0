@@ -2638,3 +2638,36 @@ policy route answered in ~1.7 s; the rest was the BROWSER.
   clients, 30 s, cleared when they are saved; a failed read is never held) and
   names in `namesOf()` (5 min, found names only).
 - NOT clicked through in a browser.
+
+### Support desk: tabs change at once; Days counts from the policy date (2026-12-22)
+No migration. Reported as "switching any support tab takes time".
+- **Every tab asked the server again on every visit**, and First Monthly asked
+  again for each of its inner tabs (the server built the WHOLE list each time
+  and sent one tab of it).
+- **`components/Support/listCache.js`** (memory only, this browser tab): a list
+  read before shows AT ONCE (`peekList`) and is re-read behind the screen
+  (`getList`). Used by the workspace lists (policies page, case lists, My
+  Stats), First Monthly, Delinquent, Tagged Closers, Work Log, Client Policies
+  and the Agent Report. A new desk list must read through it.
+- **Two ordinary reads are never shared.** A reload after a change must not be
+  handed a read that began before the change. Only a read started by pointing
+  at a tab (`warmList`, `drainCases(p, true)`) is taken over by the click, once.
+  `seq` stops an older answer overwriting a newer one.
+- `setListOwner(user.id)` empties it when another person signs in (and the
+  caller empties `policyCache`).
+- **First Monthly reads once (`view=all`) and changes tab in the browser.** Each
+  row carries `group`, `payment_charged` and `due` (new: the server's own "Due
+  today" verdict, window included). Tab counts are still the server's `counts`.
+  An answer with no `due` flag is judged by the same rule in the browser.
+- The workspace seeds a kept list in a `useLayoutEffect` keyed on the request,
+  so a visited tab never paints empty. Pointing at a tab warms it; First
+  Monthly is warmed 1.5 s after the desk opens.
+- Server: `listFirstMonthly` reads its sale pages side by side (the first page
+  counts the list) and its step chunks together; the route reads names, notes
+  and charged marks together. `view=all` for one agent: 3.5-4.2 s -> ~1.3 s,
+  same rows and counts (checked read-only: 552 rows, due flag 15 = counts.due).
+- **The Days column counts from the POLICY date** (`sale_date`), not the 1st
+  monthly date: declined = "Unpaid for N days" (policy date to today), approved
+  = "Charged after N days" (policy date to the day the status became Approved).
+  Delinquent's own "days late" still counts from the 1st monthly date.
+- NOT clicked through in a browser.
