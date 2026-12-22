@@ -890,7 +890,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                   <Th>Payment (Support)</Th>
                   {/* The support desk's Days count, from the policy date.
                       Shown only where the payment is N; blank for Y. */}
-                  <Th>Days (Support)</Th>
+                  <TqTh tq={tq} col="support_days" align="center">Days (Support)</TqTh>
                   {isPostDate && <Th>Charge Date</Th>}
                   {isSuperadmin && <Th>DP Status</Th>}
                   {isSuperadmin && <Th>Payout Status</Th>}

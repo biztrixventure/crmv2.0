@@ -2673,7 +2673,7 @@ No migration. Reported as "switching any support tab takes time".
 - NOT clicked through in a browser.
 
 ### Compliance Sales: Days (Support) column (2026-12-23)
-No migration. Records -> Sales has a **Days (Support)** column after Payment
+Mig 377 (sort / filter only). Records -> Sales has a **Days (Support)** column after Payment
 (Support). `GET /compliance/sales` puts `support_days` (number) and
 `support_days_text` (the same number as text) on each row of the page.
 - **A NUMBER ONLY, no wording** (operator's call), and only where the support
@@ -2682,6 +2682,15 @@ No migration. Records -> Sales has a **Days (Support)** column after Payment
   date to the day it became Approved, `done_at`). `finalGroup()` decides.
 - Blank: Payment Y, no status yet, status "Cancelled" / "Other" / retired.
 - Days are US Eastern, from `sale_date`.
-- Export column `support_days` (`exportSpec.js`, `COLUMN_DEPS.sales`). Not
-  sortable or filterable: it is computed per page, not a sale column.
+- Export column `support_days` (`exportSpec.js`, `COLUMN_DEPS.sales`).
+- **Sorts and filters in the database (mig 377, applied 2026-12-23)**:
+  `support_days(sales)` is a PostgREST COMPUTED FIELD (a function taking the
+  row), listed in `COMPLIANCE_SALE_COLUMNS` as a `number`. It can be ordered
+  and filtered like a column and is not part of `select=*`. The rule is
+  written a second time there (SQL) and must stay in step with the route and
+  with `daysInfo()` in `FirstMonthly.jsx`. service_role only.
+- **No `SET search_path` on it**: that stops the planner inlining a SQL
+  function (2.1 s vs 0.26 s over 9,300 sales). Names are schema-qualified.
+- Checked read-only through PostgREST: sort, `gte`, between all answer
+  (65 sales carried a count on the day).
 - NOT clicked through in a browser.

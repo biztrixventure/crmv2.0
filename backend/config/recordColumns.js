@@ -102,6 +102,9 @@ const COMPLIANCE_SALE_COLUMNS = {
   ...SALE_COLUMNS,
   status_updated: { col: 'updated_at', type: 'date', sort: true },
   updated_at:     { col: 'updated_at', type: 'date', sort: true },
+  // Days (Support): a COMPUTED field (mig 377, function support_days(sales)),
+  // so PostgREST can order and filter on it across the whole paged list.
+  support_days:   { col: 'support_days', type: 'number', sort: true },
 };
 
 // ── transfers ───────────────────────────────────────────────────────────────
