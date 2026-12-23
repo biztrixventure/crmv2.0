@@ -26,6 +26,7 @@ const FALLBACK = [
   { key: 'customer_request',    label: 'Customer requested cancel',       category: 'customer',   enabled: true },
   { key: 'buyers_remorse',      label: "Buyer's remorse (cooling-off)",   category: 'customer',   enabled: true },
   { key: 'affordability',       label: 'Affordability / payment issue',   category: 'customer',   enabled: true },
+  { key: 'non_payment',         label: 'Non payment',                     category: 'customer',   enabled: true },
   { key: 'misrepresentation',   label: 'Plan misrepresented at close',    category: 'compliance', enabled: true },
   { key: 'failed_verification', label: 'Failed verification call',        category: 'compliance', enabled: true },
   { key: 'failed_underwriting', label: 'Client/underwriting rejected',    category: 'compliance', enabled: true },
