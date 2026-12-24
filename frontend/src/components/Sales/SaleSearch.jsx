@@ -26,7 +26,22 @@ const StatusBadge = ({ status }) => {
  * SaleSearch — fast sale record lookup with debounced search.
  * Requires search_sales permission on the backend.
  */
-const SaleSearch = ({ companyId, user }) => {
+// onOpen(sale): when given, a result opens the sale's full detail. The search
+// answers a few columns only, so the whole sale is read first.
+const SaleSearch = ({ companyId, user, onOpen }) => {
+  const [opening, setOpening] = useState(null);
+  const openSale = async (id) => {
+    if (!onOpen || opening) return;
+    setOpening(id); setError('');
+    try {
+      const r = await client.get(`sales/${id}`);
+      if (r.data?.sale) onOpen(r.data.sale);
+    } catch (err) {
+      setError(err.response?.data?.error || 'This sale could not be opened. Try again.');
+    } finally {
+      setOpening(null);
+    }
+  };
   const [query,   setQuery]   = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -121,8 +136,13 @@ const SaleSearch = ({ companyId, user }) => {
           </p>
           {results.map(s => (
             <div key={s.id}
-              className="rounded-xl border p-4 transition-all duration-150 hover:shadow-md"
-              style={{ borderColor: 'var(--color-border)', backgroundColor: 'var(--color-surface)' }}>
+              {...(onOpen ? {
+                role: 'button', tabIndex: 0, title: 'Open the full details of this sale',
+                onClick: () => openSale(s.id),
+                onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSale(s.id); } },
+              } : {})}
+              className={`rounded-xl border p-4 transition-all duration-150 hover:shadow-md${onOpen ? ' cursor-pointer' : ''}`}
+              style={{ borderColor: 'var(--color-border)', backgroundColor: 'var(--color-surface)', opacity: opening === s.id ? 0.6 : 1 }}>
               <div className="flex items-start justify-between gap-3">
                 {/* Left info */}
                 <div className="flex-1 min-w-0">

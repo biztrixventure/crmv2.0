@@ -2694,3 +2694,15 @@ Mig 377 (sort / filter only). Records -> Sales has a **Days (Support)** column a
 - Checked read-only through PostgREST: sort, `gte`, between all answer
   (65 sales carried a count on the day).
 - NOT clicked through in a browser.
+
+### Sale Search opens the full sale (2026-12-24)
+No migration. ManagerShell -> Sale Search: a result is clickable and opens
+`SaleDetailDrawer` (`SaleSearch` prop `onOpen`; it reads `GET /sales/:id` first,
+because the search answers a few columns only). StaffShell does not pass
+`onOpen`, so nothing changes for agents.
+- **`canReadSale()` in `routes/sales.js`, READ ONLY, on `GET /sales/:id`**: a
+  manager of a CLOSER company reads a sale whose closer is on their company's
+  roster. `canAccessSale` tests the sale's `company_id`, which is always the
+  FRONTER company, so it refused them their own team's sale by id while the
+  list and the search already showed it. Never put it on a write path.
+- NOT clicked through in a browser.

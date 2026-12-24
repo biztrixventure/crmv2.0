@@ -1399,7 +1399,7 @@ const ManagerShell = ({ workspaceMode = false }) => {
                 assigning numbers now happens in Batches. */}
           </div>
         )}
-        {activeTab === 'search'    && <SaleSearch />}
+        {activeTab === 'search'    && <SaleSearch onOpen={setDetailSale} />}
         {activeTab === 'batches'   && <BatchInbox />}
         {activeTab === 'note_shortcodes' && <NoteShortcodesManager />}
         {activeTab === 'faqs'      && (hasPermission('manage_faqs') ? <FAQManager /> : <FAQPanel />)}

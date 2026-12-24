@@ -71,6 +71,20 @@ async function canAccessSale(req, sale) {
   return await isCompanyMember(userId, sale.company_id);   // multi-company managers
 }
 
+// READ-ONLY twin of canAccessSale, for opening one sale's detail. It adds the
+// one case canAccessSale cannot see: a manager of a CLOSER company. Every sale
+// is filed under the FRONTER company, so the company test above is false for
+// them even on their own team's sale -- while GET /sales and /sales/search
+// already list it for them (closer on their company's roster). The detail must
+// open for exactly the rows those lists return. Never use this on a write.
+async function canReadSale(req, sale) {
+  if (await canAccessSale(req, sale)) return true;
+  if (!sale || !sale.closer_id || !req.user.company_id) return false;
+  if (!SALE_MANAGER_ROLES.includes(req.user.role)) return false;
+  if (!(await isCloserSideScope(req.user.role, req.user.company_id))) return false;
+  return await isCompanyMember(sale.closer_id, req.user.company_id);
+}
+
 // Load a sale's ownership columns and authorise in one step. Returns the sale on
 // success, or null after having already sent the 404/403 response.
 async function loadSaleForAccess(req, res, saleId, columns = 'id, company_id, created_by, closer_id, fronter_id') {
@@ -1085,8 +1099,9 @@ router.get(
     // Permission: owner, cross-company role, or a manager IN THE SALE'S COMPANY.
     // The old check was role-only, so any manager-tier user could read any sale
     // in any company by id (this route backs the drawer + notification
-    // deep-links, so ids circulate widely). See canAccessSale.
-    if (!(await canAccessSale(req, sale))) return res.status(403).json({ error: 'Access denied' });
+    // deep-links, so ids circulate widely). See canAccessSale. A closer
+    // company's manager also reads their own team's sales (canReadSale).
+    if (!(await canReadSale(req, sale))) return res.status(403).json({ error: 'Access denied' });
 
     // Enrich with the display names the LIST route already attaches. Without
     // this, the single-record response is the only place in the app where a
