@@ -2723,3 +2723,11 @@ No migration, browser only.
   date, Cancelled on, Status date (the day the status was last changed, ET).
   They run before the column filters, so Charts and Export follow them.
 - NOT clicked through in a browser.
+
+### Compliance Sales: Payment (Support) sorts (mig 378, applied 2026-12-28)
+`support_payment_yn(sales)` is a PostgREST computed field like 377's
+`support_days`: 'Y' when `support_payment_charged.charged`, else 'N'. Catalog
+key `support_paid` in `COMPLIANCE_SALE_COLUMNS`, `sort: true, filter: false`
+(the Y / N filter stays the tab's own `support_payment` picker). service_role
+only, no `SET search_path`. Sort over 9,363 sales: 140 ms. NOT clicked through
+in a browser.

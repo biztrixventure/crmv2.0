@@ -887,7 +887,7 @@ const SalesTab = ({ companyList, initCompany = '', initStatus = '', disposition 
                   <TqTh tq={tq} col="status_updated">Status Updated</TqTh>
                   {/* Y = the support desk marked the payment as charged; not the
                       retention result (mig 373). Everything else is N. */}
-                  <Th>Payment (Support)</Th>
+                  <TqTh tq={tq} col="support_paid" align="center">Payment (Support)</TqTh>
                   {/* The support desk's Days count, from the policy date.
                       Shown only where the payment is N; blank for Y. */}
                   <TqTh tq={tq} col="support_days" align="center">Days (Support)</TqTh>

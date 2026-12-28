@@ -105,6 +105,9 @@ const COMPLIANCE_SALE_COLUMNS = {
   // Days (Support): a COMPUTED field (mig 377, function support_days(sales)),
   // so PostgREST can order and filter on it across the whole paged list.
   support_days:   { col: 'support_days', type: 'number', sort: true },
+  // Payment (Support): computed field (mig 378). SORT only -- the Y / N
+  // filter is the tab's own picker (`support_payment` query param).
+  support_paid:   { col: 'support_payment_yn', type: 'text', sort: true, filter: false },
 };
 
 // ── transfers ───────────────────────────────────────────────────────────────
