@@ -2706,3 +2706,20 @@ because the search answers a few columns only). StaffShell does not pass
   FRONTER company, so it refused them their own team's sale by id while the
   list and the search already showed it. Never put it on a write path.
 - NOT clicked through in a browser.
+
+### First Monthly: the status tabs add up to All; Delinquent has date filters (2026-12-28)
+No migration, browser only.
+- **Approved + Declined + Other + Cancelled / closed + No status yet = All.**
+  Two tabs were added for the rows that had no tab (`group` null):
+  `none` = no 1st Monthly Status yet; `closed` = a status off the call lists
+  (the status "Cancelled", a retired status, or a decline on a cancelled
+  policy). `statusTab(r)` in `FirstMonthly.jsx` puts every row on exactly one.
+  Their counts are counted in the browser from the whole list (the server's
+  `counts` does not carry them).
+- **Due today and Charged by support are views ACROSS those tabs** and are not
+  part of the sum. Charged by support is the LAST button, after Delinquent
+  (`LAST_VIEWS`).
+- **Delinquent** has three `SxDateRange` filters on the loaded list: Policy
+  date, Cancelled on, Status date (the day the status was last changed, ET).
+  They run before the column filters, so Charts and Export follow them.
+- NOT clicked through in a browser.

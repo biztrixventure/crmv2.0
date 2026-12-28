@@ -57,12 +57,25 @@ import { fmTone } from './fmTone';
 import { todayET } from '../../utils/timezone';
 import Delinquent from './Delinquent';
 
-const VIEWS = [['due', 'Due today'], ['approved', 'Approved'], ['declined', 'Declined'], ['other', 'Other'], ['charged', 'Charged by support'], ['all', 'All']];
+// The STATUS tabs -- Approved, Declined, Other, Cancelled / closed, No status
+// yet -- hold every policy exactly once, so their counts add up to All. "Due
+// today" and "Charged by support" are views ACROSS them (a policy there is
+// also on its status tab), and Charged by support is last in the strip.
+const VIEWS = [['due', 'Due today'], ['approved', 'Approved'], ['declined', 'Declined'], ['other', 'Other'],
+  ['closed', 'Cancelled / closed'], ['none', 'No status yet'], ['all', 'All']];
+const LAST_VIEWS = [['charged', 'Charged by support']];
+// The one status tab a policy is on. A row with no tab of its own (`group`
+// null) either has no 1st Monthly Status yet, or has one that is off the call
+// lists: the status "Cancelled", a retired status, or a decline on a
+// cancelled policy.
+const statusTab = (r) => r.group || (r.steps?.final?.result ? 'closed' : 'none');
 const EMPTY = {
   due: 'Nothing is due today. Open "All" to see every policy in the list.',
   approved: 'No first monthly here is approved yet.',
   declined: 'No first monthly here is declined.',
   other: 'No first monthly here has the status "Other".',
+  closed: 'No policy here has the status "Cancelled" or a retired status, and no cancelled policy here has a declined payment.',
+  none: 'Every policy here has a 1st Monthly Status.',
   charged: 'No payment here is marked as charged by support. Tick the "Charged by support" box on a policy and it appears here.',
   all: 'No policies in this date range.',
 };
@@ -141,6 +154,9 @@ export default function FirstMonthly(props) {
           </button>
         ))}
         <button type="button" className="sx-btn sx-btn-go" aria-pressed>Delinquent</button>
+        {LAST_VIEWS.map(([k, label]) => (
+          <button key={k} type="button" className="sx-btn" aria-pressed={false} onClick={() => setView(k)}>{label}</button>
+        ))}
       </div>
       <Delinquent me={props.me} canWork={props.canWork} onOpenSale={props.onOpenSale} onExport={props.onExport} />
     </>
@@ -206,7 +222,7 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
     const all = data?.policies || NO_ROWS;
     if (view === 'all') return all;
     if (view === 'charged') return all.filter((r) => r.payment_charged);
-    if (view !== 'due') return all.filter((r) => r.group === view);
+    if (view !== 'due') return all.filter((r) => statusTab(r) === view);
     // "Due today": the server marks the rows (`due`). An answer without the
     // mark is judged by the same rule: a step is due, and -- when no policy
     // dates are picked -- the monthly date is within a week of today.
@@ -318,18 +334,28 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
   const filtered = !!(range.from || range.to);
   const colCount = COLS.length;
 
+  // The server counts the tabs it knows; the two it does not are counted here
+  // from the same whole list, by the rule that puts a row on them.
+  const tabCount = (k) => {
+    if (!data?.counts) return null;
+    if (data.counts[k] != null) return data.counts[k];
+    return (data.policies || NO_ROWS).filter((r) => statusTab(r) === k).length;
+  };
+  const tabButton = ([k, label]) => (
+    // A value picked on one tab is usually not on the next one, so a new tab starts unfiltered.
+    <button key={k} type="button" className={`sx-btn ${view === k ? 'sx-btn-go' : ''}`} aria-pressed={view === k}
+      onClick={() => { if (k !== view) cols.clear(); setView(k); }}>
+      {k === 'due' && <PhoneCall size={14} />} {label}{tabCount(k) != null ? ` (${tabCount(k)})` : ''}
+    </button>
+  );
+
   return (
     <>
       <form className="sx-searchbar" onSubmit={(e) => { e.preventDefault(); setSearch(searchInput.trim()); }}>
-        {VIEWS.map(([k, label]) => (
-          // A value picked on one tab is usually not on the next one, so a new tab starts unfiltered.
-          <button key={k} type="button" className={`sx-btn ${view === k ? 'sx-btn-go' : ''}`} aria-pressed={view === k}
-            onClick={() => { if (k !== view) cols.clear(); setView(k); }}>
-            {k === 'due' && <PhoneCall size={14} />} {label}{data?.counts ? ` (${data.counts[k]})` : ''}
-          </button>
-        ))}
+        {VIEWS.map(tabButton)}
         <button type="button" className="sx-btn" aria-pressed={false} onClick={() => setView(DELINQUENT)}
           title="Policy cancelled and first monthly payment not received">Delinquent</button>
+        {LAST_VIEWS.map(tabButton)}
         <SxDateRange value={range} onChange={setRange} label="Policy date" emptyLabel="All dates" />
         <SxDateRange value={statusRange} onChange={setStatusRange} label="Status date" emptyLabel="All dates" />
         <label htmlFor="fm-search">Search:</label>
@@ -356,6 +382,8 @@ function FirstMonthlyList({ me, canWork = false, onOpenSale, onExport, keep, vie
           Declined; it moves to Delinquent (the button beside All). The date under a 1st Monthly Status is the day it was last changed.
           {' '}<b>(file)</b> = from the uploaded payment report.
           {' '}<b>Days</b>: counted from the policy date. For a declined payment, how many days the policy has gone unpaid (policy date to today); for an approved one, how many days after the policy date it was charged (the day the status became Approved).
+          {' '}<b>Counts</b>: Approved + Declined + Other + Cancelled / closed + No status yet = All. Due today and Charged by support show policies that are also on one of those tabs.
+          {' '}<b>Cancelled / closed</b>: the status "Cancelled", a retired status, or a declined payment on a cancelled policy.
           {' '}<b>Charged by support</b>: tick it when support has charged the payment; every ticked policy is on the Charged by support tab.
           {' '}Click any column name to filter or sort by it. <b>Follow-up calls</b> = calls you made to the customer.
         </div>

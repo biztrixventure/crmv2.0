@@ -14,7 +14,7 @@
 // An agent sees their own clients' policies. Click the customer to open the
 // policy; click the status to change it (canWork).
 // ============================================================================
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { RefreshCw, Download } from 'lucide-react';
 import client from '../../api/client';
 import { peekList, getList } from './listCache';
@@ -25,8 +25,13 @@ import { day, dayOfStamp, errText } from './supportFormat';
 import { fmTone } from './fmTone';
 import { todayET } from '../../utils/timezone';
 import StepDialog from './StepDialog';
+import SxDateRange from './SxDateRange';
 
 const NO_ROWS = [];
+const NO_RANGE = { from: '', to: '' };
+const etDay = (v) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : '');
+// A row with no such day drops out while that date filter is on.
+const inRange = (d, r) => (!r.from && !r.to) || (!!d && (!r.from || d >= r.from) && (!r.to || d <= r.to));
 const COLS = [
   ['policy', 'Policy #'], ['customer', 'Customer'], ['phone', 'CLI'], ['client', 'Client'], ['policy_date', 'Policy date'],
   ['cancelled', 'Cancelled on'], ['reason', 'Cancellation reason'], ['monthly', '1st Monthly date'],
@@ -50,6 +55,19 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
   const [data, setData] = useState(() => peekList('support/delinquent') || null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Three date filters, each on the loaded list: the policy date, the day the
+  // policy was cancelled, and the day the 1st Monthly Status was last changed.
+  const [policyRange, setPolicyRange] = useState(NO_RANGE);
+  const [cancelRange, setCancelRange] = useState(NO_RANGE);
+  const [statusRange, setStatusRange] = useState(NO_RANGE);
+  const dated = [policyRange, cancelRange, statusRange].some((r) => r.from || r.to);
+  const base = useMemo(() => {
+    const all = data?.rows || NO_ROWS;
+    if (!dated) return all;
+    return all.filter((r) => inRange(String(r.sale?.sale_date || '').slice(0, 10), policyRange)
+      && inRange(String(r.sale?.cancellation_date || '').slice(0, 10), cancelRange)
+      && inRange(etDay(r.final?.done_at), statusRange));
+  }, [data, dated, policyRange, cancelRange, statusRange]);
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -64,7 +82,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
   const changed = (r) => (r.final?.done_at ? dayOfStamp(r.final.done_at) : '');
   const today = todayET();
   const late = (r) => lateText(lateDays(r, today));
-  const cols = useColumnFilters(data?.rows || NO_ROWS, {
+  const cols = useColumnFilters(base, {
     policy: (r) => r.policy_number, customer: name, phone: (r) => r.sale?.customer_phone, client: (r) => r.sale?.client_name,
     policy_date: (r) => [r.sale?.sale_date, day(r.sale?.sale_date)],
     cancelled: (r) => [r.sale?.cancellation_date, day(r.sale?.cancellation_date)],
@@ -93,8 +111,14 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
   return (
     <>
       <div className="sx-searchbar">
-        <b>Delinquent{data ? ` (${data.total})` : ''}</b>
+        <b>Delinquent{data ? ` (${dated ? `${base.length} of ${data.total}` : data.total})` : ''}</b>
         <span>Policy cancelled and first monthly payment not received, or 1st Monthly Status "Cancelled".</span>
+        <SxDateRange value={policyRange} onChange={setPolicyRange} label="Policy date" emptyLabel="All dates" />
+        <SxDateRange value={cancelRange} onChange={setCancelRange} label="Cancelled on" emptyLabel="All dates" />
+        <SxDateRange value={statusRange} onChange={setStatusRange} label="Status date" emptyLabel="All dates" />
+        {dated && (
+          <button type="button" className="sx-btn" onClick={() => { setPolicyRange(NO_RANGE); setCancelRange(NO_RANGE); setStatusRange(NO_RANGE); }}>Clear dates</button>
+        )}
         <button type="button" className="sx-btn" onClick={load} disabled={loading}><RefreshCw size={14} /> Refresh</button>
         <ChartsButton title="Delinquent" disabled={!rows.sorted.length} rows={cols.visible} cell={cols.cell}
           dims={[['status', '1st Monthly Status'], ['reason', 'Cancellation reason'], ['client', 'Client'], ['cancelled', 'Cancelled on'], ['changed', 'Status changed on']]} />
@@ -112,7 +136,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
         </div>
         {cols.active.length > 0 && (
           <div className="sx-note" style={{ marginBottom: 6 }}>
-            Filtered by {cols.active.map((k) => COLS.find(([c]) => c === k)?.[1] || k).join(', ')}: {cols.visible.length} of {(data?.rows || []).length}.{' '}
+            Filtered by {cols.active.map((k) => COLS.find(([c]) => c === k)?.[1] || k).join(', ')}: {cols.visible.length} of {base.length}.{' '}
             <button type="button" className="sx-link" onClick={cols.clear}>Clear all filters</button>
           </div>
         )}
@@ -126,7 +150,7 @@ export default function Delinquent({ me, canWork = false, onOpenSale, onExport }
             <tbody>
               {!loading && rows.sorted.length === 0 && (
                 <tr><td colSpan={COLS.length}><div className="sx-empty">
-                  {cols.active.length ? 'Nobody on the list matches the filters.' : 'No cancelled policy has a declined first monthly payment, and none has the status "Cancelled".'}
+                  {cols.active.length || dated ? 'Nobody on the list matches the filters.' : 'No cancelled policy has a declined first monthly payment, and none has the status "Cancelled".'}
                 </div></td></tr>
               )}
               {rows.sorted.map((r) => (
