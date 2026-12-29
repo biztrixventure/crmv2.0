@@ -621,6 +621,7 @@ const CallbacksPage = ({ user }) => {
   const [pageSize,     setPageSize]     = useState(50);     // 50 | 100
   const [pageAt,       setPageAt]       = useState({ key: '', n: 1 });
   const [total,        setTotal]        = useState(0);
+  const [pendingTotal, setPendingTotal] = useState(0);      // every pending one, not just this page
   // A page number belongs to ONE set of filters: any filter change is page 1
   // again, with no second request to get there.
   const filterKey = [filter, priority, search.trim(), dateFrom, dateTo, createdFrom, createdTo, pageSize].join('|');
@@ -664,19 +665,35 @@ const CallbacksPage = ({ user }) => {
     } catch {} finally { setLoading(false); }
   }, [user?.company_id, filter, priority, search, dateFrom, dateTo, createdFrom, createdTo, page, pageSize]);
 
+  // The red number beside the title: every pending callback, whatever page or
+  // filter is open. One row is asked for; only the count is read.
+  const fetchPendingTotal = useCallback(async () => {
+    try {
+      const res = await client.get('callbacks', {
+        params: { company_id: user?.company_id, status: 'pending', page: 1, limit: 1 },
+      });
+      setPendingTotal(res.data.total || 0);
+    } catch {}
+  }, [user?.company_id]);
+
+  // Same moments the list is read: first load, a filter or page change, and
+  // every change the realtime channel reports.
+  useEffect(() => { fetchPendingTotal(); }, [fetchCallbacks, fetchPendingTotal]);
+
   useEffect(() => {
     fetchCallbacks();
     if (!user?.id) return;
     const channel = supabase
       .channel('callbacks-realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'callbacks', filter: `user_id=eq.${user.id}` },
-        () => { fetchCallbacks(); })
+        () => { fetchCallbacks(); fetchPendingTotal(); })
       .subscribe();
     return () => supabase.removeChannel(channel);
-  }, [fetchCallbacks, user?.id]);
+  }, [fetchCallbacks, fetchPendingTotal, user?.id]);
 
   const handleSave = (cb, action) => {
     if (action === 'create') setCallbacks(prev => [cb, ...prev]);
+    fetchPendingTotal();
     if (action === 'edit') {
       setCallbacks(prev => prev.map(x => x.id === cb.id ? cb : x));
       if (drawerCb?.id === cb.id) setDrawerCb(cb);
@@ -690,6 +707,7 @@ const CallbacksPage = ({ user }) => {
       await client.delete(`callbacks/${id}`);
       setCallbacks(prev => prev.filter(x => x.id !== id));
       if (drawerCb?.id === id) setDrawerCb(null);
+      fetchPendingTotal();
     } catch {} finally { setDeleting(null); }
   };
 
@@ -702,6 +720,7 @@ const CallbacksPage = ({ user }) => {
       const res = await client.put(`callbacks/${id}`, payload);
       setCallbacks(prev => prev.map(x => x.id === id ? res.data.callback : x));
       if (drawerCb?.id === id) setDrawerCb(res.data.callback);
+      fetchPendingTotal();
     } catch {}
     setOutcomeModal(null);
   };
@@ -710,7 +729,7 @@ const CallbacksPage = ({ user }) => {
     setOutcomeModal({ id, status, customerName });
   };
 
-  const pendingCount = callbacks.filter(c => c.status === 'pending').length;
+  const pendingCount = pendingTotal;
 
   return (
     <div className="animate-fade-in">
