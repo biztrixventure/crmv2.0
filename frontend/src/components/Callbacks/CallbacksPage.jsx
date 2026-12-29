@@ -616,6 +616,16 @@ const CallbacksPage = ({ user }) => {
   const [deleting,     setDeleting]     = useState(null);
   const [showPushBanner, setShowPushBanner] = useState(false);
   const [outcomeModal, setOutcomeModal] = useState(null);
+  // Paging. The server always answered one page of 50 and the screen had no way
+  // to ask for the next, so an agent with more than 50 never saw the rest.
+  const [pageSize,     setPageSize]     = useState(50);     // 50 | 100
+  const [pageAt,       setPageAt]       = useState({ key: '', n: 1 });
+  const [total,        setTotal]        = useState(0);
+  // A page number belongs to ONE set of filters: any filter change is page 1
+  // again, with no second request to get there.
+  const filterKey = [filter, priority, search.trim(), dateFrom, dateTo, createdFrom, createdTo, pageSize].join('|');
+  const page    = pageAt.key === filterKey ? pageAt.n : 1;
+  const setPage = (n) => setPageAt({ key: filterKey, n });
 
   // Today (local) ISO yyyy-mm-dd — used by the "Today created" quick toggle.
   const todayISO = new Date().toISOString().slice(0, 10);
@@ -646,10 +656,13 @@ const CallbacksPage = ({ user }) => {
       if (dateTo)            params.date_to      = dateTo;
       if (createdFrom)       params.created_from = createdFrom;
       if (createdTo)         params.created_to   = createdTo;
+      params.page  = page;
+      params.limit = pageSize;
       const res = await client.get('callbacks', { params });
       setCallbacks(res.data.callbacks || []);
+      setTotal(res.data.total || 0);
     } catch {} finally { setLoading(false); }
-  }, [user?.company_id, filter, priority, search, dateFrom, dateTo, createdFrom, createdTo]);
+  }, [user?.company_id, filter, priority, search, dateFrom, dateTo, createdFrom, createdTo, page, pageSize]);
 
   useEffect(() => {
     fetchCallbacks();
@@ -941,6 +954,51 @@ const CallbacksPage = ({ user }) => {
           })}
         </div>
       )}
+
+      {/* Pages */}
+      {!loading && total > 0 && (() => {
+        const pages = Math.max(1, Math.ceil(total / pageSize));
+        const first = (page - 1) * pageSize + 1;
+        const last  = Math.min(total, first + callbacks.length - 1);
+        const btn = (off) => ({
+          backgroundColor: 'var(--color-bg-secondary)',
+          border: '1px solid var(--color-border)',
+          color: 'var(--color-text)',
+          opacity: off ? 0.45 : 1,
+          cursor: off ? 'not-allowed' : 'pointer',
+        });
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-3 text-xs"
+            style={{ color: 'var(--color-text-secondary)' }}>
+            <span>
+              {callbacks.length === 0 ? `0 of ${total}` : `Showing ${first}-${last} of ${total}`}
+            </span>
+            <div className="flex items-center gap-2">
+              <span>Rows per page</span>
+              {[50, 100].map(n => (
+                <button key={n} type="button" onClick={() => setPageSize(n)}
+                  className="px-2.5 py-1 rounded-lg font-bold"
+                  style={{
+                    backgroundColor: pageSize === n ? 'var(--color-primary-600)' : 'var(--color-bg-secondary)',
+                    color:           pageSize === n ? '#fff' : 'var(--color-text-secondary)',
+                    border:          `1px solid ${pageSize === n ? 'var(--color-primary-600)' : 'var(--color-border)'}`,
+                  }}>
+                  {n}
+                </button>
+              ))}
+              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}
+                className="px-3 py-1 rounded-lg font-bold" style={btn(page <= 1)}>
+                Previous
+              </button>
+              <span>Page {page} of {pages}</span>
+              <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)}
+                className="px-3 py-1 rounded-lg font-bold" style={btn(page >= pages)}>
+                Next
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Detail Drawer */}
       {drawerCb && (
