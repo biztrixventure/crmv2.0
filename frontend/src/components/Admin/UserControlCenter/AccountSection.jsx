@@ -11,6 +11,7 @@ import client from '../../../api/client';
 import { Button, Alert } from '../../../components/UI';
 import { SectionHeader, Loading, ActionRow, Field, useFlash, accent } from '../../UI/kit';
 import UserForm from '../UserManagement/UserForm';
+import { useAuth } from '../../../contexts/AuthContext';
 
 export default function AccountSection({ account, assignment, onChanged }) {
   const [roles, setRoles]     = useState([]);
@@ -19,6 +20,7 @@ export default function AccountSection({ account, assignment, onChanged }) {
   const [busy, setBusy]       = useState(null);   // which action is running
   const { msg, flash, clear } = useFlash();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const { user: me } = useAuth();
   // Display name, edited on its own for accounts with no company assignment
   // (env-bootstrapped superadmins). UserForm can't serve them: it saves through
   // PUT /users/:assignmentId, and there is no assignment.
@@ -57,6 +59,18 @@ export default function AccountSection({ account, assignment, onChanged }) {
     } finally { setDnSaving(false); }
   };
 
+  // PUT /users/:id/password takes an assignment id OR, for a superadmin caller,
+  // the auth user id -- which is the only id an account with no company has.
+  const resetPassword = async () => {
+    const pw = window.prompt('New password (min 8 chars):');
+    if (pw == null) return;
+    if (pw.trim().length < 8) { flash('error', 'Password must be at least 8 characters.'); return; }
+    setBusy('password');
+    try { await client.put(`users/${assignment?.id || account.user_id}/password`, { password: pw.trim() }); flash('success', 'Password reset.'); }
+    catch (e) { flash('error', e.response?.data?.error || 'Reset failed.'); }
+    finally { setBusy(null); }
+  };
+
   // No assignment = an env-bootstrapped superadmin (or a readonly admin created
   // outside the company flow). This used to be a dead end that said "assign this
   // user to a company first" — which is wrong advice for an account that is
@@ -89,6 +103,21 @@ export default function AccountSection({ account, assignment, onChanged }) {
             <Save size={14} /> Save display name
           </Button>
         </div>
+
+        {/* The server lets only a superadmin reset an account with no company,
+            and never their own (that is Profile -> Change password). */}
+        {me?.role === 'superadmin' && (
+          <div className="mt-6">
+            <SectionHeader icon={Wrench} title="Account actions" />
+            {me.id === account.user_id ? (
+              <p className="m-0 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                This is your own account. Change your password from your profile (top right).
+              </p>
+            ) : (
+              <ActionRow icon={KeyRound} label="Reset password" hint="Set a new password directly" onClick={resetPassword} busy={busy === 'password'} />
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -104,16 +133,6 @@ export default function AccountSection({ account, assignment, onChanged }) {
       flash('error', e.response?.data?.error || 'Save failed.');
       throw e;   // keep UserForm's loading state honest
     } finally { setSaving(false); }
-  };
-
-  const resetPassword = async () => {
-    const pw = window.prompt('New password (min 8 chars):');
-    if (pw == null) return;
-    if (pw.trim().length < 8) { flash('error', 'Password must be at least 8 characters.'); return; }
-    setBusy('password');
-    try { await client.put(`users/${assignment.id}/password`, { password: pw.trim() }); flash('success', 'Password reset.'); }
-    catch (e) { flash('error', e.response?.data?.error || 'Reset failed.'); }
-    finally { setBusy(null); }
   };
 
   const sendResetLink = async () => {
