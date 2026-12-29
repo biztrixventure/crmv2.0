@@ -17,7 +17,7 @@ const ChatLauncher = () => {
   // POST anyway), so hide the launcher entirely instead of showing a button
   // that opens a panel they can only stare at.
   const enabled = !!user?.id && !isReadOnly && isEnabled('chat');
-  const { total, banned, refresh } = useChatUnread(enabled);
+  const { total, banned, refresh, setTotal } = useChatUnread(enabled, { pausePush: open });
 
   // A clicked chat notification (bell or OS push) → open the panel on that
   // conversation. focus.ts changes per click, so each one re-opens.
@@ -53,7 +53,7 @@ const ChatLauncher = () => {
       </button>
 
       <ChatPanel open={open} onClose={() => { setOpen(false); refresh(); }} meId={user.id} banned={banned}
-        focusConversationId={focusConv} onFocusConsumed={() => setFocusConv(null)} />
+        focusConversationId={focusConv} onFocusConsumed={() => setFocusConv(null)} onUnreadTotal={setTotal} />
     </>
   );
 };

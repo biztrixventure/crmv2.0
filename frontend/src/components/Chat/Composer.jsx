@@ -1,14 +1,15 @@
 import { useState, useRef, useMemo, useEffect } from 'react';
 import {
   Send, Lock, Command, Slash, Bold, Italic, Underline, List, ListOrdered,
-  Link2, Image as ImageIcon, Paperclip, X, Loader2, FileText, Reply,
+  Link2, Image as ImageIcon, Paperclip, X, Loader2, FileText, Reply, Smile,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import { useMessageTemplates } from '../../hooks/useMessageTemplates';
 import { useTouchKeyboard } from '../../hooks/useTouchKeyboard';
-import { isHtmlEmpty, htmlToText, extractMentions, uploadChatFile } from '../../utils/chatHtml';
+import { isHtmlEmpty, htmlToText, extractMentions, uploadChatFile, sanitizeChatHtml } from '../../utils/chatHtml';
+import { getDraft, setDraft, clearDraft } from '../../utils/chatDrafts';
 import TemplatesModal from './TemplatesModal';
 import Avatar from './Avatar';
+import EmojiGrid from './EmojiGrid';
 
 // Size is NOT set here on purpose: global.css's `pointer: coarse` block already
 // floors any button whose only element child is an svg to 44x44, and this is
@@ -29,7 +30,8 @@ const replySnippet = (msg) => (msg?.body || (msg?.attachments?.length ? `📎 ${
 // marker only: the server swaps it for the real member ids (routes/chat.js).
 const ALL_MENTION = { id: 'all', name: 'all', role: 'Everyone in this group' };
 
-const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = [], replyTo = null, onClearReply, allowAll = false }) => {
+const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = [], replyTo = null, onClearReply, allowAll = false,
+  conversationId = null, uploadRef = null, onEditLast = null, onProblem = null }) => {
   const edRef = useRef(null);
   const imgRef = useRef(null);
   const fileRef = useRef(null);
@@ -37,7 +39,7 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
   const mentionCtxRef = useRef(null);
 
   const [htmlEmpty, setHtmlEmpty] = useState(true);
-  const [sending, setSending] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachments, setAttachments] = useState([]);   // [{url,name,type,size,kind}]
   const [uploading, setUploading] = useState(0);
   const [mgrOpen, setMgrOpen] = useState(false);
@@ -72,8 +74,41 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
   useEffect(() => { if (replyTo) requestAnimationFrame(() => edRef.current?.focus()); }, [replyTo]);
 
   const emit = () => setHtmlEmpty(isHtmlEmpty(edRef.current?.innerHTML || ''));
+
+  // What was typed here and not sent comes back when the chat is reopened. The
+  // box is rebuilt per conversation (MessageThread keys it), so this runs once
+  // for each chat opened. Purified on the way in, like any message.
+  useEffect(() => {
+    if (disabled || conversationId == null || !edRef.current) return;
+    const saved = getDraft(conversationId);
+    if (!saved) return;
+    edRef.current.innerHTML = sanitizeChatHtml(saved);
+    // The purifier drops contenteditable, and a mention chip must stay one
+    // piece: editable, its name could be changed while it still tagged the
+    // same person.
+    edRef.current.querySelectorAll('span.bsx-mention').forEach(n => n.setAttribute('contenteditable', 'false'));
+    emit();
+    requestAnimationFrame(() => {
+      const ed = edRef.current;
+      if (!ed) return;
+      const r = document.createRange(); r.selectNodeContents(ed); r.collapse(false);
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const keepDraft = () => { if (conversationId != null) setDraft(conversationId, edRef.current?.innerHTML || ''); };
+  const mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const focusEd = () => edRef.current?.focus();
-  const exec = (cmd, arg = null) => { document.execCommand(cmd, false, arg); focusEd(); emit(); };
+  const exec = (cmd, arg = null) => { document.execCommand(cmd, false, arg); focusEd(); emit(); keepDraft(); };
+  // Emoji goes where the caret is. The buttons keep focus in the box
+  // (onMouseDown + preventDefault), so there is a caret to put it at.
+  const insertEmoji = (e) => {
+    focusEd();
+    if (!document.execCommand || !document.execCommand('insertText', false, e)) {
+      edRef.current?.appendChild(document.createTextNode(e));
+    }
+    onInput();
+  };
 
   // ── suggestion detection from the caret context ───────────────────────────────
   const detectSuggestion = () => {
@@ -96,6 +131,7 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
 
   const onInput = () => {
     emit();
+    keepDraft();
     detectSuggestion();
     const now = Date.now();
     if (now - lastTypingRef.current > 2500) { lastTypingRef.current = now; onTyping?.(); }
@@ -106,7 +142,7 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
     if (!t || !edRef.current) return;
     edRef.current.innerHTML = '';
     edRef.current.appendChild(document.createTextNode(t.text));
-    setSug(null); emit();
+    setSug(null); emit(); keepDraft();
     requestAnimationFrame(() => {
       focusEd();
       const r = document.createRange(); r.selectNodeContents(edRef.current); r.collapse(false);
@@ -132,7 +168,7 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
     chip.after(space);
     const after = document.createRange(); after.setStartAfter(space); after.collapse(true);
     sel.removeAllRanges(); sel.addRange(after);
-    setSug(null); emit();
+    setSug(null); emit(); keepDraft();
   };
 
   const choose = (i) => {
@@ -149,9 +185,17 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
       if (inline && att.kind === 'image') exec('insertImage', att.url);
       else setAttachments(prev => [...prev, att]);
     } catch (e) {
-      toast.error(e.response?.data?.error || e.message || 'Upload failed');
+      // Told through the thread, not a toast: a toast is drawn UNDER the chat panel.
+      onProblem?.(`${file?.name ? `${file.name}: ` : ''}${e.response?.data?.error || e.message || 'Upload failed'}`);
     } finally { setUploading(n => n - 1); }
   };
+
+  // Files dropped anywhere on the conversation arrive here.
+  useEffect(() => {
+    if (!uploadRef) return undefined;
+    uploadRef.current = disabled ? null : (files) => { [...files].forEach(f => doUpload(f)); };
+    return () => { uploadRef.current = null; };
+  });
 
   const onPickImage = (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) doUpload(f, { inline: true }); };
   const onPickFile  = (e) => { [...(e.target.files || [])].forEach(f => doUpload(f)); e.target.value = ''; };
@@ -166,10 +210,13 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
   };
 
   // ── send ──────────────────────────────────────────────────────────────────────
-  const submit = async () => {
+  // The box clears the moment Send is pressed -- it used to hold the text until
+  // the server answered, so the same words sat in the box AND in the thread. A
+  // message that does not go keeps its content on its bubble, with Retry.
+  const submit = () => {
     const html = edRef.current?.innerHTML || '';
     const hasText = !isHtmlEmpty(html);
-    if ((!hasText && !attachments.length) || sending || uploading) return;
+    if ((!hasText && !attachments.length) || uploading) return;
     const payload = {
       body: htmlToText(html),
       body_html: hasText ? html : null,
@@ -177,14 +224,17 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
       mentions: extractMentions(html),
       reply_to: replyTo?.id || null,
     };
-    setSending(true);
-    try {
-      await onSend(payload);
-      edRef.current.innerHTML = '';
-      setAttachments([]); setSug(null); emit();
-      onClearReply?.();
-    } catch { /* surfaced as failed bubble */ }
-    finally { setSending(false); focusEd(); }
+    edRef.current.innerHTML = '';
+    setAttachments([]); setSug(null); setEmojiOpen(false); emit();
+    if (conversationId != null) clearDraft(conversationId);
+    onClearReply?.();
+    focusEd();
+    Promise.resolve(onSend(payload)).catch(() => {
+      // Still on this chat: the failed bubble holds the message, with Retry.
+      // Gone from it (another chat opened, panel closed): that bubble no longer
+      // exists, so the words go back as this chat's draft instead of vanishing.
+      if (!mountedRef.current && conversationId != null && hasText && !getDraft(conversationId)) setDraft(conversationId, html);
+    });
   };
 
   // Enter = new line on a touch keyboard, Enter = send on a real one.
@@ -221,7 +271,13 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); choose(highlight); return; }
       if (e.key === 'Escape')    { e.preventDefault(); setSug(null); return; }
     }
+    if (e.key === 'Escape' && emojiOpen) { e.preventDefault(); setEmojiOpen(false); return; }
     if (e.key === 'Escape' && replyTo) { e.preventDefault(); onClearReply?.(); return; }
+    // Up arrow in an EMPTY box edits my last message. With text in the box the
+    // key keeps its normal job of moving the caret.
+    if (e.key === 'ArrowUp' && !e.shiftKey && onEditLast && isHtmlEmpty(edRef.current?.innerHTML || '') && !attachments.length) {
+      if (onEditLast()) { e.preventDefault(); return; }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       // ON A PHONE, ENTER IS THE NEW-LINE KEY. A soft keyboard gives no Shift to
       // hold, so sending here left no way to write a second line -- and sent
@@ -239,7 +295,7 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
     );
   }
 
-  const canSend = (!htmlEmpty || attachments.length > 0) && !sending && uploading === 0;
+  const canSend = (!htmlEmpty || attachments.length > 0) && uploading === 0;
 
   return (
     <div className="relative flex-shrink-0" style={{ borderTop: '1px solid var(--color-border)' }}>
@@ -290,6 +346,18 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
         </div>
       )}
 
+      {/* Emoji list. Anchored to the box, not to its button: the toolbar wraps
+          on a narrow phone, and a list hung from the button could open off-screen. */}
+      {emojiOpen && (
+        <>
+          <div className="fixed inset-0 z-20" onMouseDown={(e) => { e.preventDefault(); setEmojiOpen(false); }} />
+          <div className="absolute bottom-full left-3 mb-2 z-30 rounded-xl max-h-56 overflow-y-auto"
+            style={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', boxShadow: 'var(--shadow-lg)', maxWidth: 'calc(100% - 24px)' }}>
+            <EmojiGrid cols={8} onPick={insertEmoji} />
+          </div>
+        </>
+      )}
+
       {/* Replying-to bar (WhatsApp-style) */}
       {replyTo && (
         <div className="flex items-stretch gap-2 px-3 pt-2.5">
@@ -325,9 +393,9 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
 
       {/* Toolbar */}
       <div className="flex items-center gap-0.5 flex-wrap px-2.5 pt-2">
-        <ToolBtn title="Bold" onClick={() => exec('bold')}><Bold size={15} /></ToolBtn>
-        <ToolBtn title="Italic" onClick={() => exec('italic')}><Italic size={15} /></ToolBtn>
-        <ToolBtn title="Underline" onClick={() => exec('underline')}><Underline size={15} /></ToolBtn>
+        <ToolBtn title="Bold (Ctrl+B)" onClick={() => exec('bold')}><Bold size={15} /></ToolBtn>
+        <ToolBtn title="Italic (Ctrl+I)" onClick={() => exec('italic')}><Italic size={15} /></ToolBtn>
+        <ToolBtn title="Underline (Ctrl+U)" onClick={() => exec('underline')}><Underline size={15} /></ToolBtn>
         <span className="w-px h-5 mx-1" style={{ backgroundColor: 'var(--color-border)' }} />
         <ToolBtn title="Bullet list" onClick={() => exec('insertUnorderedList')}><List size={15} /></ToolBtn>
         <ToolBtn title="Numbered list" onClick={() => exec('insertOrderedList')}><ListOrdered size={15} /></ToolBtn>
@@ -336,6 +404,7 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
         <ToolBtn title="Insert image" onClick={() => imgRef.current?.click()}><ImageIcon size={15} /></ToolBtn>
         <ToolBtn title="Attach file" onClick={() => fileRef.current?.click()}><Paperclip size={15} /></ToolBtn>
         <ToolBtn title="Message shortcuts" onClick={() => setMgrOpen(true)}><Command size={15} /></ToolBtn>
+        <ToolBtn title="Emoji" active={emojiOpen} onClick={() => setEmojiOpen(v => !v)}><Smile size={15} /></ToolBtn>
         <input ref={imgRef} type="file" accept="image/*" className="hidden" onChange={onPickImage} />
         <input ref={fileRef} type="file" multiple className="hidden" onChange={onPickFile} />
       </div>
@@ -361,7 +430,7 @@ const Composer = ({ onSend, onTyping, disabled, disabledReason, meId, members = 
         <button onClick={submit} disabled={!canSend} title="Send"
           className="w-10 h-10 rounded-full flex items-center justify-center text-white flex-shrink-0 disabled:opacity-40 transition-transform hover:scale-105"
           style={{ background: 'var(--gradient-sidebar)' }}>
-          {sending ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
+          <Send size={17} />
         </button>
       </div>
 

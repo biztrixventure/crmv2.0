@@ -2731,3 +2731,48 @@ key `support_paid` in `COMPLIANCE_SALE_COLUMNS`, `sort: true, filter: false`
 (the Y / N filter stays the tab's own `support_payment` picker). service_role
 only, no `SET search_path`. Sort over 9,363 sales: 140 ms. NOT clicked through
 in a browser.
+
+### Chat: sixteen experience fixes (2026-12-29)
+No migration. Frontend, plus ONE additive field: `GET /chat/conversations` answers
+`reads` (other member id -> `last_read_at`) beside the old `read_at`.
+- **A toast is drawn UNDER the chat panel** (the panel is `z-[2147483647]`).
+  Feedback inside chat goes through `say()` in `MessageThread.jsx` -- a line
+  above the message box -- never `toast`.
+- **Send clears the box at once** (`Composer.submit` does not await). A failed
+  message keeps its payload on the temp row (`wire`) with Retry / Remove
+  (`retryMessage` / `discardMessage` in `useChat`). If the chat was left before
+  the failure, the text goes back as that chat's draft -- there is no bubble.
+- **Edit is inline** (`EditBox`), not `window.prompt`. The server still stores
+  an edit as plain text (`PATCH /chat/messages/:id` nulls `body_html`), so the
+  box says formatting is removed. Up arrow in an empty box edits the last one.
+- **"Delete for me" waits 5 s before it is sent** (the server has no unhide):
+  `hiddenRef` in `useChat` keeps the id out of every fetch until the server has
+  ANSWERED, and pending ones are sent when the chat is left. Closing the tab
+  inside the 5 s leaves the message visible.
+- **Ticks**: one grey = sent, two grey = seen by part of a group, two blue =
+  seen (DM) / seen by everyone (group). `tickFor()` uses `reads` + the live
+  `read` broadcast; with no `reads` (older server, a chat built in
+  `onCreated`) it falls back to the single `read_at`.
+- **Unread is live through the PUSH, not a new channel.** A chat message writes
+  no bell row, but the server pushes it and `sw.js` already forwards every push
+  to open tabs (`PUSH_RECEIVED`). `hooks/useChatPush.js` refreshes the list /
+  badge on it: at most once per gap (10 s badge, 5 s open panel), jittered,
+  never for the open chat, never in a hidden tab. Only for people with push
+  allowed -- the 45 s / 60 s polls stay. Do NOT subscribe every client to
+  `messages` instead: realtime checks RLS per subscriber per row.
+- The open chat patches its own list row with no request (`onActivity`), and
+  the header badge follows the list while the panel is open (`onUnreadTotal`).
+- **Drafts are memory only** (`utils/chatDrafts.js`), on purpose: card numbers
+  have been pasted into chat (mig 350) and localStorage would keep them on the
+  PC. A restored mention chip is re-marked `contenteditable=false` (the
+  purifier drops it).
+- "New messages" line = the unread count the chat was OPENED with, fixed once;
+  `ChatPanel` zeroes `active.unread` when the panel closes so a reopen does not
+  draw it again.
+- A quoted message not loaded is loaded back to (`loadUntil`, 12 pages of 50);
+  a miss is remembered per chat so a second click does not load again.
+- Also: image viewer (`ImageViewer.jsx`), drop files on the thread, emoji list
+  (`EmojiGrid.jsx`, no library), blocks of one sender within 5 min (name,
+  picture and time once), All / Unread / Groups tabs, loading rows.
+- Reviewed by a second pass before shipping (6 findings, all fixed). NOT
+  clicked through in a browser.

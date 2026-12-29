@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Search, Users, Lock, MessageSquarePlus, Loader2 } from 'lucide-react';
 import client from '../../api/client';
 import { useUserColors } from '../../hooks/useUserColors';
+import { draftPreview } from '../../utils/chatDrafts';
 import Avatar from './Avatar';
 import PresenceDot from './PresenceDot';
 import ThemedSelect from '../UI/Select';
@@ -31,6 +32,9 @@ const ConvRow = ({ c, onlineIds, meId, activeId, onSelect, colorFor }) => {
     ? (c.last_message.deleted ? 'Message deleted'
       : `${c.last_message.sender_id === meId ? 'You: ' : ''}${c.last_message.body || '📎 Attachment'}`)
     : 'No messages yet';
+  // Text typed here and not sent. Not shown on the chat that is open: its box
+  // is on screen.
+  const draft = isActive ? '' : draftPreview(c.id);
   return (
     <button onClick={() => onSelect(c)}
       className="w-full flex items-center gap-3 px-3 py-3 transition-colors text-left"
@@ -48,7 +52,11 @@ const ConvRow = ({ c, onlineIds, meId, activeId, onSelect, colorFor }) => {
           <span className="text-xs flex-shrink-0" style={{ color: 'var(--color-text-tertiary)' }}>{timeAgo(c.last_message_at)}</span>
         </div>
         <div className="flex items-center gap-2">
-          <p className="text-xs truncate flex-1" style={{ color: c.unread ? 'var(--color-text)' : 'var(--color-text-tertiary)', fontWeight: c.unread ? 600 : 400 }}>{preview}</p>
+          <p className="text-xs truncate flex-1" style={{ color: c.unread ? 'var(--color-text)' : 'var(--color-text-tertiary)', fontWeight: c.unread ? 600 : 400 }}>
+            {draft
+              ? <><span className="font-bold" style={{ color: 'var(--color-error-600)' }}>Draft: </span>{draft}</>
+              : preview}
+          </p>
           {c.unread > 0 && (
             <span className="text-xs font-bold text-white rounded-full px-1.5 min-w-5 text-center flex-shrink-0" style={{ backgroundColor: '#ef4444', fontSize: 11 }}>
               {c.unread > 99 ? '99+' : c.unread}
@@ -76,6 +84,23 @@ const PersonRow = ({ u, onStartDM, colorFor }) => (
   </button>
 );
 
+// Loading rows shaped like the list, instead of a spinner on an empty pane.
+const ListSkeleton = () => (
+  <div className="animate-pulse" aria-hidden="true">
+    {[62, 44, 70, 52, 38, 58].map((w, i) => (
+      <div key={i} className="flex items-center gap-3 px-3 py-3" style={{ borderBottom: '1px solid var(--color-border)' }}>
+        <div className="w-11 h-11 rounded-full flex-shrink-0" style={{ backgroundColor: 'var(--color-bg-secondary)' }} />
+        <div className="flex-1 min-w-0 space-y-2">
+          <div className="h-3 rounded" style={{ width: `${w}%`, backgroundColor: 'var(--color-bg-secondary)' }} />
+          <div className="h-2.5 rounded" style={{ width: `${Math.max(24, w - 18)}%`, backgroundColor: 'var(--color-bg-secondary)' }} />
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
+const TABS = [['all', 'All'], ['unread', 'Unread'], ['groups', 'Groups']];
+
 // Search-driven list: one field finds your existing chats AND new people to
 // message — no separate "New" screen. Results are categorized into Chats vs
 // "Start a new chat".
@@ -85,6 +110,7 @@ const ConversationList = ({ conversations = [], onlineIds, meId, activeId, onSel
   const [companies, setCompanies] = useState([]);
   const [people, setPeople] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [tab, setTab] = useState('all');             // all | unread | groups
   const debRef = useRef(null);
   const { colorFor } = useUserColors();
 
@@ -117,6 +143,12 @@ const ConversationList = ({ conversations = [], onlineIds, meId, activeId, onSel
     ? conversations.filter(c => (c.title || '').toLowerCase().includes(query.toLowerCase()))
     : conversations;
 
+  // The tabs narrow the plain list only; a search always looks at every chat.
+  const unreadCount = conversations.reduce((n, c) => n + (c.unread > 0 ? 1 : 0), 0);
+  const tabbed = tab === 'unread' ? conversations.filter(c => c.unread > 0 || c.id === activeId)
+    : tab === 'groups' ? conversations.filter(c => c.type !== 'dm')
+    : conversations;
+
   // Don't offer "start new" for someone you already have a DM with — the chat row covers them.
   const dmOtherIds = new Set(conversations.filter(c => c.type === 'dm' && c.other).map(c => c.other.id));
   const newPeople = people.filter(u => !dmOtherIds.has(u.id));
@@ -144,19 +176,39 @@ const ConversationList = ({ conversations = [], onlineIds, meId, activeId, onSel
           <option value="">All companies</option>
           {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </ThemedSelect>
+        {!browsing && conversations.length > 0 && (
+          <div className="flex gap-1 p-1 rounded-xl" role="tablist" aria-label="Show"
+            style={{ backgroundColor: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+            {TABS.map(([key, label]) => (
+              <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+                className="flex-1 px-2 py-1 rounded-lg text-xs font-semibold transition-all"
+                style={{
+                  backgroundColor: tab === key ? 'var(--color-surface)' : 'transparent',
+                  color: tab === key ? 'var(--color-primary-600)' : 'var(--color-text-secondary)',
+                  boxShadow: tab === key ? 'var(--shadow-sm)' : 'none',
+                }}>
+                {label}{key === 'unread' && unreadCount > 0 ? ` (${unreadCount})` : ''}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* List */}
       <div className="flex-1 overflow-y-auto">
         {loading && !conversations.length && !browsing ? (
-          <div className="flex justify-center py-10"><div className="animate-spin rounded-full h-7 w-7 border-b-2 border-primary-600" /></div>
+          <ListSkeleton />
         ) : !browsing ? (
           conversations.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 px-6 text-center gap-3">
               <MessageSquarePlus size={36} style={{ color: 'var(--color-text-tertiary)', opacity: 0.4 }} />
               <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>No conversations yet. Search a name above to message anyone in the company.</p>
             </div>
-          ) : conversations.map(c => <ConvRow key={c.id} c={c} onlineIds={onlineIds} meId={meId} activeId={activeId} onSelect={onSelect} colorFor={colorFor} />)
+          ) : tabbed.length === 0 ? (
+            <p className="py-12 px-6 text-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
+              {tab === 'unread' ? 'Nothing unread. You are up to date.' : 'You are not in any group yet.'}
+            </p>
+          ) : tabbed.map(c => <ConvRow key={c.id} c={c} onlineIds={onlineIds} meId={meId} activeId={activeId} onSelect={onSelect} colorFor={colorFor} />)
         ) : (
           /* Searching → categorized results */
           <>

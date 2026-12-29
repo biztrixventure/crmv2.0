@@ -5,6 +5,8 @@ import { X, AlertTriangle, MessagesSquare } from 'lucide-react';
 import { toast } from 'sonner';
 import client from '../../api/client';
 import { usePresence } from '../../hooks/usePresence';
+import { useChatPush } from '../../hooks/useChatPush';
+import { setDraftOwner } from '../../utils/chatDrafts';
 import ConversationList from './ConversationList';
 import MessageThread from './MessageThread';
 import NewChatPicker from './NewChatPicker';
@@ -32,7 +34,9 @@ import GroupSettingsModal from './GroupSettingsModal';
 // only then does back leave the app. The `chat` param is additive — useHistoryTab
 // reads only `t` and rebuilds the query from the live search string, so the two
 // never clobber each other.
-const ChatPanel = ({ open, onClose, meId, banned, focusConversationId = null, onFocusConsumed }) => {
+const ChatPanel = ({ open, onClose, meId, banned, focusConversationId = null, onFocusConsumed, onUnreadTotal }) => {
+  // Drafts belong to one person; another sign-in on this browser starts empty.
+  setDraftOwner(meId);
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(false);
   const [view, setView] = useState('list');   // 'list' | 'new'
@@ -118,26 +122,73 @@ const ChatPanel = ({ open, onClose, meId, banned, focusConversationId = null, on
     else setActive(null);
   }, [navigate]);
 
+  // `active` outlives a close of the panel, and the thread is rebuilt when the
+  // panel opens again. The unread count it was opened with has been read by
+  // then, so it must not draw a "New messages" line a second time.
+  useEffect(() => {
+    if (!open) setActive(a => (a && a.unread ? { ...a, unread: 0 } : a));
+  }, [open]);
+
   // Edit/delete controls (superadmin-configured) — fetched once per open.
   useEffect(() => { if (open) client.get('chat/settings').then(r => setMsgSettings(r.data)).catch(() => {}); }, [open]);
 
+  const listedRef = useRef(false);        // the list has been read since the panel opened
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const r = await client.get('chat/conversations'); const list = r.data.conversations || [];
-      setConversations(list);
+      // The chat on screen is being read as it arrives: its count is 0 here
+      // whatever the server counted a moment ago.
+      const openId = activeRef.current?.id;
+      listedRef.current = true;
+      setConversations(openId ? list.map(c => (c.id === openId ? { ...c, unread: 0 } : c)) : list);
       // Keep the OPEN thread's read receipt fresh without resetting it — merge
-      // only read_at/unread (id stays the same, so useChat doesn't reload).
+      // only the read times (id stays the same, so useChat doesn't reload).
       setActive(a => {
         if (!a) return a;
         const fresh = list.find(c => c.id === a.id);
-        return fresh ? { ...a, read_at: fresh.read_at, unread: fresh.unread } : a;
+        return fresh ? { ...a, read_at: fresh.read_at, reads: fresh.reads } : a;
       });
       return list;
     }
     catch { return null; }
     finally { setLoading(false); }
   }, []);
+
+  // A message in the OPEN chat (sent or received) moves its row to the top and
+  // updates its preview with no request at all.
+  const onActivity = useCallback((msg) => {
+    if (!msg?.conversation_id) return;
+    setConversations(prev => {
+      const i = prev.findIndex(c => c.id === msg.conversation_id);
+      if (i < 0) return prev;
+      const row = {
+        ...prev[i],
+        last_message_at: msg.created_at,
+        last_message: { body: msg.deleted ? null : (msg.body || null), created_at: msg.created_at, sender_id: msg.sender_id, deleted: !!msg.deleted },
+        unread: 0,
+      };
+      return [row, ...prev.slice(0, i), ...prev.slice(i + 1)];
+    });
+  }, []);
+
+  // A message in ANY chat: the server already pushed it and the service worker
+  // already told this tab, so the list refreshes then instead of up to 45
+  // seconds later. No polling added; without push permission the poll remains.
+  const skipOpenChat = useCallback((convId) => !!convId && String(convId) === String(activeRef.current?.id), []);
+  useChatPush(load, open, { minGapMs: 5_000, skip: skipOpenChat });
+
+  // The header badge follows the list while the panel is open (it had its own
+  // 60-second poll, so it kept showing a count the person had already read).
+  // Only after the list has really been read: before that `conversations` is
+  // empty or left over from the last time the panel was open, and reporting it
+  // would blank the badge.
+  const unreadTotal = conversations.reduce((n, c) => n + (c.unread || 0), 0);
+  useEffect(() => {
+    if (!open) { listedRef.current = false; return; }
+    if (!listedRef.current) return;
+    onUnreadTotal?.(unreadTotal);
+  }, [open, conversations, unreadTotal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadInvites = useCallback(async () => {
     try { const r = await client.get('chat/invites'); setInvites(r.data.invites || []); }
@@ -281,7 +332,7 @@ const ChatPanel = ({ open, onClose, meId, banned, focusConversationId = null, on
           {/* RIGHT — open thread (or empty state on large screens) */}
           <div className={`flex-1 min-w-0 flex-col ${active ? 'flex' : 'hidden lg:flex'}`} style={{ backgroundColor: 'var(--color-bg)' }}>
             {active
-              ? <MessageThread key={active.id} conversation={active} meId={meId} onlineIds={onlineIds} banned={banned} msgSettings={msgSettings} onBack={backToList} onSent={load} onOpenSettings={setSettingsConv} />
+              ? <MessageThread key={active.id} conversation={active} meId={meId} onlineIds={onlineIds} banned={banned} msgSettings={msgSettings} onBack={backToList} onSent={load} onOpenSettings={setSettingsConv} onActivity={onActivity} />
               : (
                 <div className="flex flex-col items-center justify-center h-full gap-3 px-8 text-center">
                   <div className="w-16 h-16 rounded-2xl flex items-center justify-center" style={{ background: 'var(--gradient-sidebar)', opacity: 0.9 }}>

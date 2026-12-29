@@ -171,10 +171,16 @@ router.get('/conversations', asyncHandler(async (req, res) => {
 
   const membersByConv = {};
   const readByConv = {};          // conversation_id -> newest last_read_at among OTHER members
+  // conversation_id -> { other member id: last_read_at | null }. The newest read
+  // alone cannot tell "one person in the group saw it" from "everyone did".
+  const readsByConv = {};
   const allUserIds = new Set();
   (allMembers || []).forEach(m => {
     (membersByConv[m.conversation_id] = membersByConv[m.conversation_id] || []).push(m.user_id);
     allUserIds.add(m.user_id);
+    if (m.user_id !== uid) {
+      (readsByConv[m.conversation_id] = readsByConv[m.conversation_id] || {})[m.user_id] = m.last_read_at || null;
+    }
     // Read receipt: the latest time another member read this conversation.
     if (m.user_id !== uid && m.last_read_at) {
       const cur = readByConv[m.conversation_id];
@@ -236,6 +242,7 @@ router.get('/conversations', asyncHandler(async (req, res) => {
       my_role: myMem.member_role || 'member',
       last_message_at: conv.last_message_at,
       read_at: readByConv[conv.id] || null,
+      reads: readsByConv[conv.id] || {},
       unread: p.unread,
       members: memberCards,
       other: conv.type === 'dm' ? memberCards.find(c => c.id !== uid) || null : null,

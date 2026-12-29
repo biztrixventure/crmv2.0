@@ -21,6 +21,8 @@ import { playNotificationSound } from './useNotifications';
 const POLL_BASE = 25_000;
 const POLL_JITTER = 10_000;
 const TYPING_TTL = 3_500;
+const HIDE_UNDO_MS = 5_000;       // "delete for me" is sent after this, so it can be undone
+const JUMP_MAX_PAGES = 12;        // how far back a click on a quoted message will load
 
 // Build the little "replying to" preview from a parent message already in state.
 const previewFromParent = (parent) => parent ? {
@@ -43,7 +45,7 @@ const sameMessages = (a, b) => {
   for (let i = 0; i < a.length; i++) {
     const x = a[i], y = b[i];
     if (x.id !== y.id || x.body !== y.body || x.deleted !== y.deleted || x.edited !== y.edited
-      || x.pending !== y.pending || (x.reactions?.length || 0) !== (y.reactions?.length || 0)) return false;
+      || x.pending !== y.pending || x.error !== y.error || (x.reactions?.length || 0) !== (y.reactions?.length || 0)) return false;
   }
   return true;
 };
@@ -63,7 +65,7 @@ const applyReaction = (list, { message_id, emoji, user_id, reacted }) =>
     return { ...m, reactions: reactions.filter(r => r.user_ids.length) };
   });
 
-export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
+export const useChat = (conversationId, { meId, resolveName, myName, onActivity } = {}) => {
   const { token } = useAuth();
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -71,6 +73,7 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
   const [hasMore, setHasMore] = useState(false);
   const [typingNames, setTypingNames] = useState([]);
   const [peerReadAt, setPeerReadAt] = useState(null);   // newest "a peer read" time (instant, via broadcast)
+  const [peerReads, setPeerReads] = useState({});       // user id -> the time THEY read (same broadcast, per person)
 
   const channelRef = useRef(null);
   const pollRef = useRef(null);
@@ -90,6 +93,13 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
   const tokenRef = useRef(token);   useEffect(() => { tokenRef.current = token; }, [token]);
   const resolveRef = useRef(resolveName); useEffect(() => { resolveRef.current = resolveName; }, [resolveName]);
   const myNameRef  = useRef(myName);      useEffect(() => { myNameRef.current = myName; }, [myName]);
+  // Tells the conversation list "this chat just got a message" with no request.
+  const activityRef = useRef(onActivity); useEffect(() => { activityRef.current = onActivity; }, [onActivity]);
+  // Messages "deleted for me" whose request has not been sent yet (undo window).
+  // id -> { msg, timer }. Anything in here is kept OUT of the list even though
+  // the server still returns it.
+  const hiddenRef = useRef(new Map());
+  const notHidden = (m) => !hiddenRef.current.has(m.id);
   const nameOf = useCallback((id) => (resolveRef.current?.(id)) || 'User', []);
 
   const markRead = useCallback(() => {
@@ -111,7 +121,7 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
   }, []);
 
   // Reset the live peer-read marker when switching conversations.
-  useEffect(() => { setPeerReadAt(null); }, [conversationId]);
+  useEffect(() => { setPeerReadAt(null); setPeerReads({}); }, [conversationId]);
 
   const mapRow = useCallback((row) => ({
     id: row.id, conversation_id: row.conversation_id, sender_id: row.sender_id,
@@ -141,7 +151,7 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
         params: { limit: 30 }, signal: abortRef.current.signal,
       });
       if (cid !== activeConvRef.current) return; // switched away mid-fetch → drop it
-      const fetched = res.data.messages || [];
+      const fetched = (res.data.messages || []).filter(notHidden);
       setMessages(prev => {
         // Drop anything not from this conversation (stale optimistic/realtime).
         const base = prev.filter(m => m.conversation_id === cid);
@@ -174,12 +184,59 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
       const older = res.data.messages || [];
       setHasMore(!!res.data.has_more);
       if (older.length) oldestRef.current = older[0].created_at;
-      setMessages(prev => dedupe([...older, ...prev.filter(m => m.conversation_id === cid)]));
+      setMessages(prev => dedupe([...older.filter(notHidden), ...prev.filter(m => m.conversation_id === cid)]));
     } catch { /* ignore */ }
     finally { setLoadingOlder(false); }
   }, [conversationId, hasMore, loadingOlder]);
 
+  // Load older pages until message `id` is in the list (a click on a quoted
+  // message whose original is further back than what is loaded). One state
+  // update at the end. Answers true when the message is now on screen.
+  const loadUntil = useCallback(async (id) => {
+    if (!conversationId || !id) return false;
+    if (messagesRef.current.some(m => m.id === id)) return true;
+    const cid = conversationId;
+    let cursor = oldestRef.current;
+    let more = true;
+    const got = [];
+    let found = false;
+    setLoadingOlder(true);
+    try {
+      for (let i = 0; i < JUMP_MAX_PAGES && more && cursor && !found; i++) {
+        const res = await client.get(`chat/conversations/${cid}/messages`, { params: { limit: 50, before: cursor } });
+        if (cid !== activeConvRef.current) return false;
+        const older = res.data.messages || [];
+        more = !!res.data.has_more;
+        if (!older.length) break;
+        cursor = older[0].created_at;
+        got.unshift(...older);
+        found = older.some(m => m.id === id);
+      }
+      if (got.length) {
+        oldestRef.current = cursor;
+        setHasMore(more);
+        setMessages(prev => dedupe([...got.filter(notHidden), ...prev.filter(m => m.conversation_id === cid)]));
+      }
+    } catch { /* ignore */ }
+    finally { setLoadingOlder(false); }
+    return found;
+  }, [conversationId]);
+
   // ── optimistic send (accepts a rich payload or a plain string) ──────────────
+  // One POST for a temp row. Shared by the first send and by Retry.
+  const postTemp = useCallback(async (tempId, wire) => {
+    const cid = conversationId;
+    try {
+      const res = await client.post(`chat/conversations/${cid}/messages`, wire);
+      setMessages(prev => dedupe(prev.filter(m => m.id !== tempId).concat({ ...res.data.message, reactions: [] })));
+      activityRef.current?.({ ...res.data.message, conversation_id: cid });
+    } catch (err) {
+      setMessages(prev => prev.map(m => m.id === tempId
+        ? { ...m, pending: false, error: true, error_text: err?.response?.data?.error || 'Not sent' } : m));
+      throw err;
+    }
+  }, [conversationId]);
+
   const sendMessage = useCallback(async (payload) => {
     const p = typeof payload === 'string' ? { body: payload } : (payload || {});
     const bodyText = (p.body || '').trim();
@@ -188,22 +245,27 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
     const replyTo = p.reply_to || null;
     const replyPreview = replyTo ? previewFromParent(messagesRef.current.find(x => x.id === replyTo)) : null;
     const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const wire = { body: bodyText, body_html: p.body_html || null, attachments: p.attachments || null, mentions: p.mentions || null, reply_to: replyTo };
     setMessages(prev => dedupe([...prev, {
       id: tempId, conversation_id: conversationId, sender_id: meId, sender_name: 'You',
       body: bodyText || null, body_html: p.body_html || null, attachments: p.attachments || null, mentions: p.mentions || null,
       reply_to: replyTo, reply_preview: replyPreview,
       deleted: false, edited: false, created_at: new Date().toISOString(), reactions: [], pending: true,
+      wire,                                    // what was sent, kept for Retry
     }]));
-    try {
-      const res = await client.post(`chat/conversations/${conversationId}/messages`, {
-        body: bodyText, body_html: p.body_html || null, attachments: p.attachments || null, mentions: p.mentions || null, reply_to: replyTo,
-      });
-      setMessages(prev => dedupe(prev.filter(m => m.id !== tempId).concat({ ...res.data.message, reactions: [] })));
-    } catch (err) {
-      setMessages(prev => prev.map(m => m.id === tempId ? { ...m, pending: false, error: true } : m));
-      throw err;
-    }
-  }, [conversationId, meId]);
+    await postTemp(tempId, wire);
+  }, [conversationId, meId, postTemp]);
+
+  // A message that failed to send: try the same one again, or drop it.
+  const retryMessage = useCallback(async (tempId) => {
+    const m = messagesRef.current.find(x => x.id === tempId);
+    if (!m?.wire || m.pending) return;
+    setMessages(prev => prev.map(x => x.id === tempId ? { ...x, pending: true, error: false, error_text: null } : x));
+    await postTemp(tempId, m.wire);
+  }, [postTemp]);
+  const discardMessage = useCallback((tempId) => {
+    setMessages(prev => prev.filter(m => m.id !== tempId));
+  }, []);
 
   // Push a mutation (edit/delete) to peers INSTANTLY over Broadcast — the same
   // channel reactions/typing/read use — so recipients update without waiting on
@@ -232,11 +294,38 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
     }
   }, [broadcastUpdate]);
 
-  // Delete for me — hide locally + persist so it stays hidden for this user only.
-  const hideMessage = useCallback(async (id) => {
+  // Delete for me — gone from the screen at once, but the request waits a few
+  // seconds so it can be undone (the server has no "unhide"). Leaving the chat
+  // sends whatever is still waiting.
+  // The id stays in hiddenRef until the server has ANSWERED: a poll landing
+  // between "sent" and "saved" would otherwise bring the message back.
+  const sendHide = (id) => {
+    const held = hiddenRef.current.get(id);
+    if (held) held.sent = true;
+    client.post(`chat/messages/${id}/hide`).catch(() => {}).finally(() => { hiddenRef.current.delete(id); });
+  };
+  const hideMessage = useCallback((id) => {
+    const msg = messagesRef.current.find(m => m.id === id);
+    if (!msg || hiddenRef.current.has(id)) return;
+    const timer = setTimeout(() => sendHide(id), HIDE_UNDO_MS);
+    hiddenRef.current.set(id, { msg, timer, sent: false });
     setMessages(prev => prev.filter(m => m.id !== id));
-    try { await client.post(`chat/messages/${id}/hide`); } catch { /* best-effort */ }
   }, []);
+  const undoHide = useCallback((id) => {
+    const held = hiddenRef.current.get(id);
+    if (!held || held.sent) return false;        // already sent: too late to take back
+    clearTimeout(held.timer);
+    hiddenRef.current.delete(id);
+    setMessages(prev => dedupe([...prev, held.msg]));
+    return true;
+  }, []);
+  const flushHidden = () => {
+    for (const [id, held] of [...hiddenRef.current]) {
+      if (held.sent) continue;
+      clearTimeout(held.timer);
+      sendHide(id);
+    }
+  };
 
   // ── reactions (optimistic + persisted + broadcast for instant peers) ───────
   const addReaction = useCallback(async (messageId, emoji) => {
@@ -300,6 +389,7 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
               deleted: !!payload.new.deleted_at, edited: !!payload.new.edited_at, created_at: payload.new.created_at, reactions: [] };
             setMessages(prev => dedupe([...prev, msg]));
             dropTyping(msg.sender_id);
+            activityRef.current?.(msg);
             if (msg.sender_id !== meId) { playNotificationSound(); markReadSoon(); }
           })
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `conversation_id=eq.${conversationId}` },
@@ -338,6 +428,7 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
         .on('broadcast', { event: 'read' }, ({ payload }) => {
           if (!payload || payload.user_id === meId || !payload.at) return;
           setPeerReadAt(prev => (!prev || payload.at > prev) ? payload.at : prev);
+          setPeerReads(prev => (prev[payload.user_id] && prev[payload.user_id] >= payload.at) ? prev : { ...prev, [payload.user_id]: payload.at });
         })
         .subscribe((status) => {
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -365,10 +456,11 @@ export const useChat = (conversationId, { meId, resolveName, myName } = {}) => {
       clearInterval(typingTimer);
       abortRef.current?.abort();
       typingRef.current.clear();
+      flushHidden();
       document.removeEventListener('visibilitychange', onVis);
       if (channelRef.current) { supabase.removeChannel(channelRef.current); channelRef.current = null; }
     };
   }, [conversationId, meId, nameOf, fetchLatest, schedulePoll]);
 
-  return { messages, loading, loadingOlder, hasMore, typingNames, peerReadAt, sendMessage, editMessage, deleteMessage, hideMessage, addReaction, loadOlder, markRead, sendTyping };
+  return { messages, loading, loadingOlder, hasMore, typingNames, peerReadAt, peerReads, sendMessage, retryMessage, discardMessage, editMessage, deleteMessage, hideMessage, undoHide, addReaction, loadOlder, loadUntil, markRead, sendTyping };
 };

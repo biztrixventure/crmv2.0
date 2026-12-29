@@ -9,13 +9,14 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import client from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
+import { useChatPush } from './useChatPush';
 
 // Header unread badge — not latency-critical. 60s (was 25s) more than halves
 // these polls; opening the chat still loads live via useChat's realtime channel.
 const POLL_BASE = 60_000;
 const POLL_JITTER = 15_000;
 
-export const useChatUnread = (enabled = true) => {
+export const useChatUnread = (enabled = true, { pausePush = false } = {}) => {
   const { user } = useAuth();
   const [total, setTotal] = useState(0);
   const [banned, setBanned] = useState(false);
@@ -57,5 +58,10 @@ export const useChatUnread = (enabled = true) => {
     return () => { clearTimeout(pollRef.current); abortRef.current?.abort(); document.removeEventListener('visibilitychange', onVis); };
   }, [user?.id, enabled, refresh, schedule]);
 
-  return { total, banned, refresh };
+  // A chat push that already arrived refreshes the badge at once (no polling
+  // added; see useChatPush). The 60-second poll stays for people without push.
+  // Paused while the chat panel is open: the panel reports the total itself.
+  useChatPush(refresh, !!user?.id && enabled && !pausePush);
+
+  return { total, banned, refresh, setTotal };
 };
