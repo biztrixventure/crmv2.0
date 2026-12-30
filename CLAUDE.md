@@ -2776,3 +2776,23 @@ No migration. Frontend, plus ONE additive field: `GET /chat/conversations` answe
   picture and time once), All / Unread / Groups tabs, loading rows.
 - Reviewed by a second pass before shipping (6 findings, all fixed). NOT
   clicked through in a browser.
+
+### HRMS sales push: a customer-cancelled sale stays in the list (2026-12-31)
+No migration. `utils/hrmsSync.js`. The HRMS now decides "pay a sale cancelled
+within N days" itself from `saleDate` + `cancelledOn`, so a sale the CUSTOMER
+cancelled after approval is no longer left out (left out = voided there).
+- Every approved item carries `cancelledOn: null` (clears a restored sale).
+- A cancelled item carries `cancelledOn` = the Pakistan day it LEFT
+  `closed_won`: the last `field_audit_log` row with
+  `changes->status->>old = 'closed_won'`. That row is also the proof it was
+  once approved; no row = not sent. **Not `sales.cancellation_date`** (a typed
+  date: same day on 14 of 76) and not `policy_events` (the mig 354 gap).
+- Sent: status `cancelled` with a reason whose catalog category is `customer`
+  or `chargeback` (`business_config cancellation_reasons`), or status
+  `chargeback`. NOT sent (voided as before): `compliance_cancelled`, `dispute`,
+  system / compliance reasons, `other`, no reason, superseded, post-dates.
+- `HRMS_LATE_CANCELS=true` (OFF, operator's decision) also sends sale days
+  BEFORE the window that had a cancel inside it, each as its own window with
+  that day's FULL list (a window voids what it does not name), never before
+  `HRMS_LATE_CANCEL_FROM` (2026-10-01, the first day ever sent).
+- Tests: `utils/hrmsSync.cancelled.test.js`.

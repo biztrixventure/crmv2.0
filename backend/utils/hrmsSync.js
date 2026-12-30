@@ -4,10 +4,29 @@
 //
 // Every hour: every sale compliance approved (status closed_won, not
 // superseded) from the 1st of last month to today is sent to the HRMS sales
-// connector, credited to its closer and its fronter. The HRMS window rule does
-// the rest: a sale that left closed_won (cancelled, chargeback, returned) is
-// missing from the list, so the HRMS voids it; months whose payroll is
-// approved there are never changed.
+// connector, credited to its closer and its fronter, with cancelledOn: null.
+//
+// A sale the CUSTOMER cancelled after it was approved stays in the list, with
+// cancelledOn = the day it left closed_won (Pakistan day). The HRMS decides
+// from saleDate + cancelledOn whether it is still paid. Which sales those are:
+//   - status 'cancelled' with a reason whose category is customer or
+//     chargeback (business_config cancellation_reasons), or status 'chargeback'
+//   - AND field_audit_log holds the status change OUT of closed_won. That row
+//     is both the proof the sale was once approved and the cancel date. It is
+//     the real change time, not sales.cancellation_date (a typed business
+//     date that differs from it for most sales).
+// Everything else is left out, so the HRMS window rule voids it as before:
+// never approved, superseded, an un-charged post-date, a resell replacement
+// (compliance_cancelled), or cancelled for a reason that is not the
+// customer's (duplicate, closer error, failed underwriting, "other", none).
+// Months whose payroll is approved there are never changed.
+//
+// Late cancels (OFF unless HRMS_LATE_CANCELS=true): a sale dated BEFORE the
+// window that left closed_won INSIDE it would never be sent again, so the HRMS
+// could not take its incentive back. When on, the days such sales were sold on
+// are sent too, each as its own window carrying that day's FULL list (a window
+// voids what it does not name). Never before HRMS_LATE_CANCEL_FROM (default
+// 2026-10-01, the first day this sync ever sent).
 //
 // People are matched by their VICIdial users, which are the HRMS SIP IDs: the
 // dialer user on the deal first (sales.vicidial_agent for the closer,
@@ -39,10 +58,19 @@ const { supabaseAdmin } = require('../config/database');
 const logger = require('./logger');
 const { excludePostDate } = require('./postDate');
 const { isMissingTable } = require('./integrations');
+const { getConfig } = require('./businessConfig');
 
 const TZ = 'Asia/Karachi';
 const PAGE = 1000;
 const CHUNK = 2000; // HRMS limit per call
+const MAX_WINDOW_DAYS = 62; // HRMS limit per window
+
+// Statuses a customer cancellation can sit in. 'cancelled' also needs a
+// customer reason; 'chargeback' is one by itself.
+const CANCEL_STATUSES = ['cancelled', 'chargeback'];
+const CUSTOMER_CATEGORIES = new Set(['customer', 'chargeback']);
+// Used only when the reason catalog cannot be read.
+const DEFAULT_CUSTOMER_REASONS = ['customer_request', 'buyers_remorse', 'affordability', 'non_payment', 'chargeback_fraud', 'chargeback_dispute'];
 
 function config() {
   const url = (process.env.HRMS_URL || '').replace(/\/+$/, '');
@@ -56,7 +84,12 @@ function config() {
     })
     .filter((k) => k && k.key);
   const minutes = Number(process.env.HRMS_SYNC_MINUTES ?? 60);
-  return { url, keys, minutes: Number.isFinite(minutes) ? minutes : 60, enabled: !!url && keys.length > 0 };
+  const floor = (process.env.HRMS_LATE_CANCEL_FROM || '').trim();
+  return {
+    url, keys, minutes: Number.isFinite(minutes) ? minutes : 60, enabled: !!url && keys.length > 0,
+    lateCancels: String(process.env.HRMS_LATE_CANCELS || '').trim().toLowerCase() === 'true',
+    lateFloor: /^\d{4}-\d{2}-\d{2}$/.test(floor) ? floor : '2026-10-01',
+  };
 }
 
 // YYYY-MM-DD in Pakistan time
@@ -90,14 +123,68 @@ async function inChunks(ids, fn) {
   return out;
 }
 
-/** The approved sales in the window, as HRMS sale items. */
-async function collect(win) {
+/** Pure. The reason catalog -> the reason keys that mean "the customer cancelled". */
+function customerReasonKeys(catalog) {
+  if (!Array.isArray(catalog) || !catalog.length) return new Set(DEFAULT_CUSTOMER_REASONS);
+  return new Set(catalog.filter((r) => r && r.key && CUSTOMER_CATEGORIES.has(r.category)).map((r) => r.key));
+}
+
+async function loadCustomerReasons() {
+  try {
+    return customerReasonKeys(await getConfig(null, 'cancellation_reasons', null));
+  } catch (e) {
+    logger.warn('HRMS', 'could not read cancellation reasons, using the built-in list: ' + e.message);
+    return customerReasonKeys(null);
+  }
+}
+
+/** Pure. Did the CUSTOMER end this sale (it is no longer closed_won)? */
+function isCustomerCancel(sale, reasonKeys) {
+  if (!sale) return false;
+  if (sale.status === 'chargeback') return true;
+  if (sale.status !== 'cancelled') return false;
+  return !!sale.cancellation_reason_key && reasonKeys.has(sale.cancellation_reason_key);
+}
+
+/**
+ * sale id -> the last time it LEFT closed_won (ISO), from field_audit_log.
+ * A sale with no such row was never approved as far as the log knows, and is
+ * not in the map.
+ */
+async function leftClosedWonAt(saleIds) {
+  const out = new Map();
+  for (let i = 0; i < saleIds.length; i += 100) {
+    const ids = saleIds.slice(i, i + 100);
+    const rows = await pageAll(() => supabaseAdmin
+      .from('field_audit_log')
+      .select('id, record_id, changed_at')
+      .eq('table_name', 'sales')
+      .eq('operation', 'UPDATE')
+      .in('record_id', ids)
+      .eq('changes->status->>old', 'closed_won')
+      .order('id'));
+    for (const r of rows) {
+      const cur = out.get(r.record_id);
+      if (!cur || String(r.changed_at) > cur) out.set(r.record_id, String(r.changed_at));
+    }
+  }
+  return out;
+}
+
+const SALE_COLS = 'id, sale_date, reference_no, closer_id, fronter_id, transfer_id, vicidial_agent, superseded_at';
+
+/**
+ * The sales of the window, as HRMS sale items: every approved sale
+ * (cancelledOn null) and every approved sale the customer cancelled later
+ * (cancelledOn = the Pakistan day it left closed_won).
+ */
+async function collect(win, reasonKeys) {
   const sales = await pageAll(() =>
     // closed_won AND not a post-date: an incentive is never paid on a card that
     // has not been charged, even if a post-date was approved early.
     excludePostDate(supabaseAdmin
       .from('sales')
-      .select('id, sale_date, reference_no, closer_id, fronter_id, transfer_id, vicidial_agent, superseded_at'))
+      .select(SALE_COLS))
       .eq('status', 'closed_won')
       .gte('sale_date', win.from)
       .lte('sale_date', win.to)
@@ -105,7 +192,28 @@ async function collect(win) {
   );
   const live = sales.filter((s) => !s.superseded_at && s.sale_date);
 
-  const transferIds = [...new Set(live.map((s) => s.transfer_id).filter(Boolean))];
+  const reasons = reasonKeys || await loadCustomerReasons();
+  const ended = await pageAll(() =>
+    excludePostDate(supabaseAdmin
+      .from('sales')
+      .select(SALE_COLS + ', status, cancellation_reason_key'))
+      .in('status', CANCEL_STATUSES)
+      .gte('sale_date', win.from)
+      .lte('sale_date', win.to)
+      .order('id'),
+  );
+  const candidates = ended.filter((s) => !s.superseded_at && s.sale_date && isCustomerCancel(s, reasons));
+  const leftAt = candidates.length ? await leftClosedWonAt(candidates.map((s) => s.id)) : new Map();
+  const cancelledOn = new Map();
+  for (const s of candidates) {
+    const at = leftAt.get(s.id);
+    const t = at ? new Date(at) : null;
+    if (t && !Number.isNaN(t.getTime())) cancelledOn.set(s.id, pkDay(t));
+  }
+  const cancelled = candidates.filter((s) => cancelledOn.has(s.id));
+  const all = [...live, ...cancelled];
+
+  const transferIds = [...new Set(all.map((s) => s.transfer_id).filter(Boolean))];
   const transfers = transferIds.length
     ? await inChunks(transferIds, async (ids) => {
         const { data, error } = await supabaseAdmin.from('transfers').select('id, vicidial_agent').in('id', ids);
@@ -115,7 +223,7 @@ async function collect(win) {
     : [];
   const fronterDialerUser = new Map(transfers.map((t) => [t.id, upper(t.vicidial_agent)]));
 
-  const userIds = [...new Set(live.flatMap((s) => [s.closer_id, s.fronter_id]).filter(Boolean))];
+  const userIds = [...new Set(all.flatMap((s) => [s.closer_id, s.fronter_id]).filter(Boolean))];
   const profiles = userIds.length
     ? await inChunks(userIds, async (ids) => {
         const { data, error } = await supabaseAdmin.from('user_profiles').select('user_id, vicidial_agent_ids').in('user_id', ids);
@@ -127,7 +235,8 @@ async function collect(win) {
 
   const items = [];
   let noAgent = 0;
-  for (const s of live) {
+  let cancelledSent = 0;
+  for (const s of all) {
     const closer = uniq([upper(s.vicidial_agent), ...(idsOf.get(s.closer_id) || [])]);
     const fronter = uniq([fronterDialerUser.get(s.transfer_id) || null, ...(idsOf.get(s.fronter_id) || [])]);
     if (!closer.length && !fronter.length) {
@@ -137,9 +246,75 @@ async function collect(win) {
     const item = { externalRef: s.id, saleDate: String(s.sale_date).slice(0, 10), reference: s.reference_no || null };
     if (closer.length) item.closer = closer;
     if (fronter.length) item.fronter = fronter;
+    // null on an approved sale clears a cancel date the HRMS may still hold
+    // from before the sale was restored.
+    item.cancelledOn = cancelledOn.get(s.id) || null;
+    if (item.cancelledOn) cancelledSent++;
     items.push(item);
   }
-  return { items, approved: live.length, noAgent };
+  return { items, approved: live.length, cancelled: cancelled.length, cancelledSent, noAgent };
+}
+
+const addDays = (day, n) => {
+  const d = new Date(day + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * Pure. Sale days -> windows of consecutive days, none longer than the HRMS
+ * allows. Days between two runs are NOT covered: a window voids every sale it
+ * does not name, so it must hold nothing but days we send in full.
+ */
+function dayRuns(days, maxDays = MAX_WINDOW_DAYS) {
+  const sorted = [...new Set(days)].sort();
+  const out = [];
+  let cur = null;
+  let len = 0;
+  for (const d of sorted) {
+    if (cur && addDays(cur.to, 1) === d && len < maxDays) {
+      cur.to = d;
+      len++;
+    } else {
+      cur = { from: d, to: d };
+      len = 1;
+      out.push(cur);
+    }
+  }
+  return out;
+}
+
+/**
+ * The sale days BEFORE the window on which a sale was sold that the customer
+ * cancelled INSIDE the window (never before `floor`).
+ */
+async function lateCancelDays(win, floor, reasonKeys) {
+  if (!(floor < win.from)) return [];
+  const since = win.from + 'T00:00:00+05:00'; // Pakistan has no daylight saving
+  const moved = await pageAll(() => supabaseAdmin
+    .from('field_audit_log')
+    .select('id, record_id')
+    .eq('table_name', 'sales')
+    .eq('operation', 'UPDATE')
+    .gte('changed_at', since)
+    .eq('changes->status->>old', 'closed_won')
+    .order('id'));
+  const ids = [...new Set(moved.map((r) => r.record_id).filter(Boolean))];
+  if (!ids.length) return [];
+  const sales = await inChunks(ids, async (part) => {
+    const { data, error } = await excludePostDate(supabaseAdmin
+      .from('sales')
+      .select('id, sale_date, status, cancellation_reason_key, superseded_at'))
+      .in('id', part)
+      .in('status', CANCEL_STATUSES)
+      .gte('sale_date', floor)
+      .lt('sale_date', win.from);
+    if (error) throw new Error(error.message);
+    return data || [];
+  });
+  return [...new Set(sales
+    .filter((s) => !s.superseded_at && s.sale_date && isCustomerCancel(s, reasonKeys))
+    .map((s) => String(s.sale_date).slice(0, 10)))].sort();
 }
 
 // Split the window so no call carries more than CHUNK sales; each piece is
@@ -333,7 +508,7 @@ let _last = null;
 
 /**
  * One full push to every target. Safe to call any time. Returns
- * { at, ms, window, approved, sent, noAgent, companies, links } where
+ * { at, ms, window, approved, cancelled, sent, noAgent, companies, links } where
  * companies is keyed by env slug / link name (as before) and links has one
  * entry per target: { name, url, ids, slugs, sources, result }.
  */
@@ -347,8 +522,30 @@ async function pushSalesToHrms() {
       return { skipped: 'no HR links: add one under Connections -> Outgoing links (or set HRMS_URL and HRMS_API_KEYS)' };
     }
     const win = windowNow();
-    const { items, approved, noAgent } = await collect(win);
+    const reasons = await loadCustomerReasons();
+    const { items, approved, cancelled, noAgent } = await collect(win, reasons);
     const parts = pieces(win, items);
+    // Late cancels: extra windows for sale days before the main one. A failure
+    // here never stops the main push.
+    const cfg = config();
+    let late = null;
+    if (cfg.lateCancels) {
+      late = { windows: 0, sent: 0, cancelled: 0 };
+      try {
+        const lateParts = [];
+        for (const run of dayRuns(await lateCancelDays(win, cfg.lateFloor, reasons))) {
+          const got = await collect(run, reasons);
+          late.sent += got.items.length;
+          late.cancelled += got.cancelledSent;
+          lateParts.push(...pieces(run, got.items));
+        }
+        late.windows = lateParts.length;
+        parts.push(...lateParts);
+      } catch (e) {
+        late = { error: e.message };
+        logger.warn('HRMS', 'late cancels skipped: ' + e.message);
+      }
+    }
     const companies = {};
     const links = [];
     const perTarget = [];
@@ -375,12 +572,13 @@ async function pushSalesToHrms() {
       for (let n = 2; Object.prototype.hasOwnProperty.call(companies, label); n++) label = (t.slugs[0] || t.name) + ' (' + n + ')';
       companies[label] = result;
       links.push({ name: t.name, url: t.url, ids: t.ids, slugs: t.slugs, sources: t.sources, result });
-      perTarget.push({ target: t, result: { ...result, approved, sent: items.length, noAgent, window: win } });
+      perTarget.push({ target: t, result: { ...result, approved, cancelled, sent: items.length, noAgent, window: win, ...(late ? { late } : {}) } });
     }
     const at = new Date().toISOString();
     await saveResults(perTarget, at);
-    _last = { at, ms: Date.now() - started, window: win, approved, sent: items.length, noAgent, companies, links };
-    logger.info('HRMS', 'sales push ' + win.from + '..' + win.to + ': ' + approved + ' approved, ' + items.length + ' sent, ' + noAgent + ' with no dialer user | ' +
+    _last = { at, ms: Date.now() - started, window: win, approved, cancelled, sent: items.length, noAgent, companies, links, ...(late ? { late } : {}) };
+    logger.info('HRMS', 'sales push ' + win.from + '..' + win.to + ': ' + approved + ' approved, ' + cancelled + ' cancelled by the customer, ' + items.length + ' sent, ' + noAgent + ' with no dialer user' +
+      (late ? (late.error ? ', late cancels ERROR' : ', late cancels ' + late.cancelled + ' in ' + late.windows + ' windows') : '') + ' | ' +
       Object.entries(companies).map(([s, r]) => s + ' ' + (r.error ? 'ERROR ' + r.error : '+' + r.inserted + ' ~' + r.updated + ' -' + r.voided + ' (' + r.unknown + ' not employees)')).join(' | '));
     return _last;
   } finally {
@@ -420,4 +618,6 @@ module.exports = {
   // used by routes/connections.js and the tests
   LINK_KIND, LINKS_MIGRATION, LINKS_NOT_READY,
   normalizeHrmsUrl, keyLast4, redactLink, envTargets, mergeTargets, loadWebLinks, resolveTargets, targetKey,
+  // the cancelled-sale rules (tests + a dry run)
+  collect, pieces, dayRuns, lateCancelDays, customerReasonKeys, isCustomerCancel, loadCustomerReasons, windowNow,
 };
