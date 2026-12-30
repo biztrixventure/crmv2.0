@@ -20,7 +20,7 @@
 import {
   BookOpen, Megaphone, Hash, Paintbrush, Database, Lock,
   HelpCircle, MessageSquareText, Radio, Trophy, Send, Users, Tag, PhoneCall,
-  Eraser, Eye, Download, Palette, Smartphone, Globe,
+  Eraser, Eye, Download, Palette, Smartphone, Globe, BarChart3,
 } from 'lucide-react';
 
 export const ADMIN_HUBS = [
@@ -42,6 +42,7 @@ export const ADMIN_HUBS = [
     members: [
       { id: 'announcements', label: 'Announcements', icon: Megaphone },
       { id: 'marquee',       label: 'Marquee',       icon: Radio },
+      { id: 'polls',         label: 'Polls',         icon: BarChart3 },
       { id: 'spiff',         label: 'SPIFF',         icon: Trophy },
     ],
   },

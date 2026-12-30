@@ -33,6 +33,7 @@ const TrainingPortal = lazyRetry(() => import("../components/Training/TrainingPo
 const BulkUploadHub = lazyRetry(() => import("../components/Admin/BulkUploader/BulkUploadHub"));
 const AnnouncementsManager = lazyRetry(() => import("../components/Admin/Engagement/AnnouncementsManager"));
 const MarqueeManager = lazyRetry(() => import("../components/Admin/Engagement/MarqueeManager"));
+const PollsManager = lazyRetry(() => import("../components/Admin/Engagement/PollsManager"));
 const SpiffManager = lazyRetry(() => import("../components/Admin/Engagement/SpiffManager"));
 const ChatAdmin = lazyRetry(() => import("../components/Admin/Chat/ChatAdmin"));
 const DataAnalyzer = lazyRetry(() => import("../components/Admin/DataAnalyzer/DataAnalyzer"));
@@ -215,6 +216,7 @@ const AdminPanel = () => {
     ...(isSAorRO                                       ? [{ id: "bulk-upload",    label: "Bulk Upload"          }] : []),
     ...(isSAorRO                                       ? [{ id: "announcements",  label: "Announcements"        }] : []),
     ...(isSAorRO                                       ? [{ id: "marquee",        label: "Marquee"              }] : []),
+    ...(isSAorRO                                       ? [{ id: "polls",          label: "Polls"                }] : []),
     ...(isSAorRO                                       ? [{ id: "spiff",          label: "SPIFF"                }] : []),
     ...(isSAorRO                                       ? [{ id: "payments",       label: "Payment Reminders"    }] : []),
     ...(isSAorRO                                       ? [{ id: "chat",           label: "Chat Control"         }] : []),
@@ -302,6 +304,7 @@ const AdminPanel = () => {
       case 'bulk-upload':       return <BulkUploadHub />;
       case 'announcements':     return <AnnouncementsManager />;
       case 'marquee':           return <MarqueeManager />;
+      case 'polls':             return <PollsManager />;
       case 'spiff':             return <SpiffManager />;
       case 'payments':          return <PaymentRemindersPanel />;
       case 'chat':              return <ChatAdmin />;

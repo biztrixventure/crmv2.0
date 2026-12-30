@@ -64,6 +64,8 @@ export function FocusProvider({ children }) {
   }, []);
 
   const openFromNotification = useCallback((n) => {
+    // A poll has no tab to go to: its popup listens for this and opens.
+    if (n?.type === 'poll') { window.dispatchEvent(new CustomEvent('crm:open-poll', { detail: { id: n.data?.poll_id || null } })); return; }
     requestFocus(resolveNotificationTarget(n));
   }, [requestFocus]);
 
@@ -72,6 +74,7 @@ export function FocusProvider({ children }) {
     if (!('serviceWorker' in navigator)) return undefined;
     const onMsg = (e) => {
       if (e.data?.type !== 'NOTIFICATION_CLICK') return;
+      if (e.data.data?.type === 'poll') window.dispatchEvent(new CustomEvent('crm:open-poll', { detail: { id: e.data.data?.poll_id || null } }));
       requestFocus(resolveNotificationTarget({ type: e.data.data?.type, data: e.data.data }));
       // ACK unconditionally: the ack means "a live page received this", which is
       // what stops the worker reloading the app as a fallback. It deliberately

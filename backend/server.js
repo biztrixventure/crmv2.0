@@ -69,6 +69,7 @@ const uploadsRoutes             = require('./routes/uploads');
 const saleUploadsRoutes         = require('./routes/saleUploads');
 const announcementsRoutes       = require('./routes/announcements');
 const marqueeRoutes             = require('./routes/marquee');
+const pollsRoutes               = require('./routes/polls');
 const spiffRoutes               = require('./routes/spiff');
 const dataAnalyzerRoutes        = require('./routes/dataAnalyzer');
 const distributionBatchesRoutes = require('./routes/distributionBatches');
@@ -619,6 +620,7 @@ app.use('/api/uploads',            authMiddleware, readonlyGuard, uploadsRoutes)
 app.use('/api/sale-uploads',       authMiddleware, readonlyGuard, saleUploadsRoutes);
 app.use('/api/announcements',      authMiddleware, readonlyGuard, announcementsRoutes);
 app.use('/api/marquee',            authMiddleware, readonlyGuard, marqueeRoutes);
+app.use('/api/polls',              authMiddleware, readonlyGuard, pollsRoutes);
 app.use('/api/spiff',              authMiddleware, readonlyGuard, spiffRoutes);
 app.use('/api/data-analyzer',      authMiddleware, readonlyGuard, dataAnalyzerRoutes);
 // egressAudit: the Batches workspace downloads the numbers it is showing, and

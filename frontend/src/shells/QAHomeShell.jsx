@@ -18,6 +18,7 @@ import { useNotifications } from '../hooks/useNotifications';
 import { useVersionCheck } from '../hooks/useVersionCheck';
 import client from '../api/client';
 import { AppHeader } from '../components/Layout';
+import PollPopup from '../components/Engagement/PollPopup';
 import DotGridBg from '../components/UI/DotGridBg';
 import UpdateBanner from '../components/UI/UpdateBanner';
 import DevCredit from '../components/DevCredit';
@@ -46,6 +47,7 @@ export default function QAHomeShell() {
     <div className="min-h-screen relative" style={{ backgroundColor: 'var(--color-bg)' }}>
       <DotGridBg />
       {updateAvailable && <UpdateBanner />}
+      <PollPopup />
 
       <AppHeader
         title="Quality"

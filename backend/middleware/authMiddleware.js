@@ -16,7 +16,7 @@ const SUPPORT_AGENT_APIS = new Set([
   '/api/support', '/api/auth', '/api/notifications', '/api/push', '/api/presence',
   '/api/feature-flags', '/api/business-config', '/api/branding', '/api/pwa',
   '/api/external-modules', '/api/user-preferences', '/api/chat', '/api/emails',
-  '/api/announcements', '/api/marquee', '/api/events', '/api/scratchpad',
+  '/api/announcements', '/api/marquee', '/api/polls', '/api/events', '/api/scratchpad',
   '/api/training', '/api/quiz', '/api/faqs', '/api/scripts', '/api/zipcode',
   // Customer Lookup: the route itself decides per user (customer_lookup.users),
   // so opening the group grants nothing to an agent nobody switched on.

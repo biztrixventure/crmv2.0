@@ -78,6 +78,7 @@ export const ADMIN_TAB_CATALOG = [
   // Engagement
   { id: 'announcements',    label: 'Announcements',        group: 'engagement',    roEligible: true,  defaultForRo: false, gate: null },
   { id: 'marquee',          label: 'Marquee',              group: 'engagement',    roEligible: true,  defaultForRo: false, gate: null },
+  { id: 'polls',            label: 'Polls',                group: 'engagement',    roEligible: true,  defaultForRo: false, gate: null },
   { id: 'spiff',            label: 'SPIFF',                group: 'engagement',    roEligible: true,  defaultForRo: false, gate: null },
   { id: 'payments',         label: 'Payment Reminders',    group: 'engagement',    roEligible: true,  defaultForRo: false, gate: null },
 

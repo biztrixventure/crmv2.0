@@ -18,6 +18,7 @@ import { useNotifications } from '../hooks/useNotifications';
 import { useVersionCheck } from '../hooks/useVersionCheck';
 import { getRoleRoute } from '../utils/roleRouting';
 import { AppHeader } from '../components/Layout';
+import PollPopup from '../components/Engagement/PollPopup';
 import UpdateBanner from '../components/UI/UpdateBanner';
 import SupportWorkspace from '../components/Support/SupportWorkspace';
 const SupportReports = lazyScreen(() => import('../components/Support/SupportReports'));
@@ -62,6 +63,7 @@ export default function SupportShell() {
   return (
     <div className="min-h-screen" style={{ backgroundColor: '#f0f0f0' }}>
       {updateAvailable && <UpdateBanner />}
+      <PollPopup />
       <AppHeader
         title="Customer Support"
         logo={

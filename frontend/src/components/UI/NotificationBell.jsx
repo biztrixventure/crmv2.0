@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import SmartText from './SmartText';
-import { Bell, BellOff, Check, Trash2, X, DollarSign, Users, ArrowRight, Phone, ShieldCheck, RotateCcw, AlertCircle, AlertTriangle } from 'lucide-react';
+import { Bell, BellOff, Check, Trash2, X, DollarSign, Users, ArrowRight, Phone, ShieldCheck, RotateCcw, AlertCircle, AlertTriangle, BarChart3 } from 'lucide-react';
 
 // Icon per notification type
 const TYPE_ICON = {
+  poll:                { icon: BarChart3,   bg: '#dbeafe', color: '#2563eb' },
   sale_created:        { icon: DollarSign,  bg: '#dcfce7', color: '#16a34a' },
   sale_updated:        { icon: DollarSign,  bg: '#fef9c3', color: '#ca8a04' },
   sale_approved:       { icon: ShieldCheck, bg: '#dcfce7', color: '#15803d' },

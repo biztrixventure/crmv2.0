@@ -2796,3 +2796,40 @@ cancelled after approval is no longer left out (left out = voided there).
   that day's FULL list (a window voids what it does not name), never before
   `HRMS_LATE_CANCEL_FROM` (2026-10-01, the first day ever sent).
 - Tests: `utils/hrmsSync.cancelled.test.js`.
+
+### Polls (mig 379, applied 2026-12-31)
+Admin -> Engagement -> **Polls** (`components/Admin/Engagement/PollsManager.jsx`,
+API `/api/polls`, `routes/polls.js`, pure rules + tests in `utils/polls.js`).
+A question put to the announcement audience (everyone / roles / companies /
+named people), answered in a popup, result on the admin side.
+- **Two tables**: `polls` (options are jsonb `[{id,label,image_url}]` on the
+  row) and `poll_responses`, ONE row per (poll, person): `option_ids`,
+  `comment`, `voted_at`, `dismissed_at`. RLS on, no policies.
+- **An option's id never changes.** Rewording keeps its votes; removing it
+  drops them (`tally` ignores an id the poll no longer has, and a person whose
+  every pick is gone is not a voter). `cleanOptions` keeps an id that came in.
+- Per poll: one / several picks (+ max), answer may be changed, optional note,
+  must-answer (no Later, no close), anonymous, who-picked-what shown to the
+  floor, when the floor sees the result (`after_vote` default / `always` /
+  `after_close` / `never`), colour, button text, thank-you line, cover picture,
+  a picture per option, start, close, ask-again hours.
+- **Anonymous still stores the user id** (one vote each needs it) but no answer
+  of the API names anyone, the admin included.
+- **"Everyone" is resolved to real people** (`audienceIds`), unlike an
+  announcement: the result lists who has NOT answered, and every target gets a
+  `poll` bell row + push through `notifyUsers`. Readonly admins are never asked
+  (they cannot write, so cannot vote).
+- User side: `components/Engagement/PollPopup.jsx` (in `EngagementBanners`,
+  and mounted by SupportShell + QAHomeShell; `/api/polls` is in the support
+  fence). It comes up for a poll that is due (`isDue`), stays on the result
+  after the vote, and reopens from the bell: `FocusContext` turns a `poll`
+  notification into the window event `crm:open-poll`. Same 3-minute poll as
+  announcements, no realtime channel. z-59, under the announcement popup.
+- `PollCard.jsx` is the ONE drawing of a poll: popup, editor preview, admin
+  result. `pct` is the share of VOTERS, so several picks can add past 100.
+- Admin: Remind (bell to everyone who has not answered, and clears their
+  Later), Clear answers, Export (`auditedCSV('polls', ...)`), Make a copy.
+  Writes are superadmin only; a readonly admin with every company reads.
+- Pictures: public bucket `poll-media`, made on first upload (like branding).
+- 18 unit tests. NOT clicked through in a browser; no poll was created by the
+  build.
