@@ -13,7 +13,7 @@
 // ============================================================================
 const { supabaseAdmin } = require('../config/database');
 const { etDateToUtcStart, etDateToUtcEnd } = require('./etUtils');
-const { excludePostDate } = require('./postDate');
+const { countableSales } = require('./countableSales');
 const logger = require('./logger');
 
 const WON = ['closed_won', 'sold'];   // matches spiffMetrics CLOSED_LIKE
@@ -101,7 +101,7 @@ async function teamMetrics({ ids, companyId, from, to }) {
       // open/pending_review); making it explicit means a post-date manually
       // flipped to closed_won still can't inflate a team's numbers, and the row
       // cap below isn't spent on rows we would discard anyway.
-      let sq = excludePostDate(supabaseAdmin.from('sales')
+      let sq = countableSales(supabaseAdmin.from('sales')
         .select('id, closer_id, fronter_id, down_payment, monthly_payment, status, sale_date'))
         .eq('company_id', companyId)
         .or(`closer_id.in.(${chunk.join(',')}),fronter_id.in.(${chunk.join(',')})`);

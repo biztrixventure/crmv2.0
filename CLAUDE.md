@@ -2833,3 +2833,30 @@ named people), answered in a popup, result on the admin side.
 - Pictures: public bucket `poll-media`, made on first upload (like branding).
 - 18 unit tests. NOT clicked through in a browser; no poll was created by the
   build.
+
+### A replaced policy is not a second sale (mig 380, applied 2026-12-31)
+A new closed_won policy on a VIN stamps `superseded_at` / `superseded_by` on the
+one it replaces (mig 091). Both rows stay closed_won, so every count that only
+left out post-dates counted the deal twice: Company Reports 36 vs HRMS 35 for
+one closer in December 2026.
+- **The test is `superseded_at IS NULL`**, the one `hrmsSync.js` /
+  `hrmsMetrics.js` use. JS: `countableSales(q)` in `utils/countableSales.js`
+  (= `excludePostDate` + not superseded). SQL: mig 380.
+- **Any count, sum or leaderboard of sales goes through `countableSales`**:
+  `routes/stats.js` (all of it), `quotaMetrics`, `teamMetrics`, `spiffMetrics`,
+  `dailyPerformance`, the compliance company report, the admin company
+  overview. A test (`countableSales.test.js`) fails if one of those files goes
+  back to `excludePostDate` alone.
+- Mig 380 patches `app_company_agent_report` (one line on `s_all`, so sold /
+  active / cancelled / in review / every amount / the daily series) and
+  `compliance_company_kpis`, in place, the mig 370 way. The conversion set
+  (`xs`, "does this transfer have a sale") is NOT changed.
+- **A LIST of records still shows superseded rows on purpose**: All Sales,
+  exports, Sale Search, the customer timeline (it has its own "superseded"
+  count), the policy timeline, the support desk lists, payouts (a paid policy
+  stays paid), the data analyzer, the client portal, `/api/ext/v1`.
+- Spiff and quota figures are computed live, so past windows move too
+  (29 superseded sales in October 2026, 5 in November, 3 in December).
+- Dry run 2026-12-31 (the patch inside a DO block that ends in RAISE, so it
+  rolled back): Danish Waris 36 -> 35, Muhammad Jazim Ali 29 -> 27, every other
+  closer unchanged.

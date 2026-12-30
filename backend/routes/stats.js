@@ -5,7 +5,9 @@ const { etDateToUtcStart, etDateToUtcEnd, todayEt, utcToEtDate } = require('../u
 const { getConfig } = require('../utils/businessConfig');
 const { isCloserSideScope, getCompanyType } = require('../models/helpers');
 const { safeUuid } = require('../utils/searchSanitize');
-const { excludePostDate } = require('../utils/postDate');
+// countableSales = not an un-charged post-date AND not a replaced (superseded)
+// policy. Every sales count in this file goes through it.
+const { countableSales } = require('../utils/countableSales');
 const { transferStatusCatalog, saleStatusCatalog } = require('../utils/statusCatalog');
 const logger = require('../utils/logger');
 
@@ -147,7 +149,7 @@ router.get(
         }
         return q.eq('id', ZERO_UUID);
       };
-      const scopeSales = (q) => excludePostDate(roleScopeSales(q));
+      const scopeSales = (q) => countableSales(roleScopeSales(q));
       const saleCount = (status, opts = {}) => {
         let q = scopeSales(supabaseAdmin.from('sales').select('id', { count: 'exact', head: true }));
         if (status) q = q.eq('status', status);
@@ -578,7 +580,7 @@ router.get('/overview', asyncHandler(async (req, res) => {
   // counter here, the same rule /sales?exclude_post_date and the compliance
   // aggregates apply. excludePostDate is NULL-safe; a naive .not(ilike) drops
   // rows with a NULL disposition instead of keeping them.
-  const scopeSales = (q) => excludePostDate(roleScopeSales(q));
+  const scopeSales = (q) => countableSales(roleScopeSales(q));
 
   // sale_date is a DATE column — the business day the sale happened, not the
   // row's insert time. Anchoring on created_at would make a bulk upload of an
@@ -714,7 +716,7 @@ router.get('/team-trends', asyncHandler(async (req, res) => {
     // excludePostDate: an un-charged post-date (PDS) is a reminder, not a sale.
     // It joins the count on the day it is charged -- the charge flips its
     // disposition to "Sale" and moves sale_date to that day.
-    pageAll(() => excludePostDate(scopeS(supabaseAdmin.from('sales').select('sale_date, created_at, status, closer_id, fronter_id')
+    pageAll(() => countableSales(scopeS(supabaseAdmin.from('sales').select('sale_date, created_at, status, closer_id, fronter_id')
       .gte('created_at', windowStart).lte('created_at', windowEnd))).order('created_at', { ascending: true })),
   ]);
 
@@ -807,8 +809,8 @@ router.get('/user-performance/:userId', asyncHandler(async (req, res) => {
   const sinceUtc = new Date(Date.now() - days * 86400000).toISOString();
   const [{ data: closerSales }, { data: fronterSales }, { data: xCreated }, { data: xAssigned }] = await Promise.all([
     // Un-charged post-dates are not sales (excludePostDate, NULL-safe).
-    excludePostDate(supabaseAdmin.from('sales').select('sale_date, created_at, status, cancellation_date').eq('closer_id', targetId).gte('created_at', sinceUtc)).limit(8000),
-    excludePostDate(supabaseAdmin.from('sales').select('sale_date, created_at, status, cancellation_date').eq('fronter_id', targetId).gte('created_at', sinceUtc)).limit(8000),
+    countableSales(supabaseAdmin.from('sales').select('sale_date, created_at, status, cancellation_date').eq('closer_id', targetId).gte('created_at', sinceUtc)).limit(8000),
+    countableSales(supabaseAdmin.from('sales').select('sale_date, created_at, status, cancellation_date').eq('fronter_id', targetId).gte('created_at', sinceUtc)).limit(8000),
     supabaseAdmin.from('transfers').select('created_at').eq('created_by', targetId).neq('vicidial_pending', true).eq('dialer_ghost', false).gte('created_at', sinceUtc).limit(8000),
     supabaseAdmin.from('transfers').select('created_at').eq('assigned_closer_id', targetId).neq('vicidial_pending', true).eq('dialer_ghost', false).gte('created_at', sinceUtc).limit(8000),
   ]);
@@ -920,7 +922,7 @@ router.get('/agent-performance', asyncHandler(async (req, res) => {
     // Un-charged post-dates (PDS) are not sales: excluded from sales, approved,
     // pending AND both revenue figures, so conversion never credits a lead
     // whose card has not been charged yet.
-    let q = excludePostDate(supabaseAdmin.from('sales')
+    let q = countableSales(supabaseAdmin.from('sales')
       .select('fronter_id, closer_id, status, monthly_payment, down_payment, sale_date, created_at'))
       .order('created_at', { ascending: true });
     if (closerSide) q = q.in('closer_id', memberIds);

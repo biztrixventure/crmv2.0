@@ -43,6 +43,7 @@ const { COMPLIANCE_SALE_COLUMNS, TRANSFER_COLUMNS, CALLBACK_COLUMNS } = require(
 const { onSalesActivityChanged: spiffOnSalesChanged } = require('../utils/spiffMetrics');
 const { readonlyAllowedCompanyIds, scopeToCompanies, companyInScope, maskForReadonly, canViewRecordings } = require('../utils/readonlyGovernance');
 const { isPostDateDispo, excludePostDate } = require('../utils/postDate');
+const { countableSales } = require('../utils/countableSales');
 const { statusCountsExact } = require('../utils/statusCounts');
 const { finalGroup: fmFinalGroup } = require('../utils/firstMonthly');
 // A timestamp's day in US Eastern, as YYYY-MM-DD.
@@ -634,7 +635,7 @@ router.get('/companies/:id/report', asyncHandler(async (req, res) => {
   let sq = isFronter
     ? supabaseAdmin.from('sales').select('id, status, client_name, closer_id, fronter_id, is_resell, cancellation_date, transfers!inner(company_id)').eq('transfers.company_id', id)
     : supabaseAdmin.from('sales').select('id, status, client_name, closer_id, fronter_id, is_resell, cancellation_date').eq('company_id', id);
-  const { data: salesData } = await bySaleDate(excludePostDate(sq)).limit(20000);
+  const { data: salesData } = await bySaleDate(countableSales(sq)).limit(20000);
   const S = salesData || [];
 
   // Transfers this company owns (fronter) / worked (closer).

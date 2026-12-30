@@ -9,7 +9,8 @@ const { hasPermission, isSuperAdmin, getUserCompanies, assignUserToCompany } = r
 // "superadmin or member" read answered them with nothing.
 const { isReadonly, readonlyAllowedCompanyIds, scopeToCompanies, roReadsCompany } = require('../utils/readonlyGovernance');
 const logger = require('../utils/logger');
-const { excludePostDate, POST_DATE_ILIKE } = require('../utils/postDate');
+const { POST_DATE_ILIKE } = require('../utils/postDate');
+const { countableSales } = require('../utils/countableSales');
 
 const router = express.Router();
 
@@ -624,12 +625,12 @@ router.get(
     ]);
 
     const [sTotal, sMonth, sPrev, sLast, sPostDates, ...sByStatus] = await Promise.all([
-      cnt('sales', scopeS, excludePostDate),
-      cnt('sales', scopeS, q => excludePostDate(q).gte('created_at', monthStart)),
-      cnt('sales', scopeS, q => excludePostDate(q).gte('created_at', prevStart).lt('created_at', monthStart)),
+      cnt('sales', scopeS, countableSales),
+      cnt('sales', scopeS, q => countableSales(q).gte('created_at', monthStart)),
+      cnt('sales', scopeS, q => countableSales(q).gte('created_at', prevStart).lt('created_at', monthStart)),
       lastAt('sales', scopeS),
       cnt('sales', scopeS, q => q.ilike('closer_disposition', POST_DATE_ILIKE)),
-      ...S_STATUSES.map(s => cnt('sales', scopeS, q => excludePostDate(q).eq('status', s))),
+      ...S_STATUSES.map(s => cnt('sales', scopeS, q => countableSales(q).eq('status', s))),
     ]);
 
     const [cTotal, cPending, cOverdue, cCompleted, cMonth] = await Promise.all([
@@ -644,7 +645,7 @@ router.get(
     // see financials — the field is ABSENT for everyone else, not zero.
     let monthRevenue;
     if (canFin && !closerEmpty) {
-      const { data: rev } = await excludePostDate(
+      const { data: rev } = await countableSales(
         scopeS(supabaseAdmin.from('sales').select('monthly_payment'))
           .eq('status', 'closed_won').gte('created_at', monthStart)
       );

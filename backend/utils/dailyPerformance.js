@@ -24,7 +24,7 @@
 // ============================================================================
 const { supabaseAdmin } = require('../config/database');
 const { etDateToUtcStart, etDateToUtcEnd } = require('./etUtils');
-const { excludePostDate } = require('./postDate');
+const { countableSales } = require('./countableSales');
 const { isCloserSideScope } = require('../models/helpers');
 const logger = require('./logger');
 
@@ -110,7 +110,7 @@ async function dailyPerformance({ companyId, date, memberIds = null, role = null
 
     // ── sales ────────────────────────────────────────────────────────────
     const saleBase = (status) => {
-      let q = excludePostDate(
+      let q = countableSales(
         supabaseAdmin.from('sales').select('id', { count: 'exact', head: true }),
       ).eq('sale_date', date);
       if (status) q = q.eq('status', status);

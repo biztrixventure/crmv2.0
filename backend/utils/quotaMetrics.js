@@ -35,7 +35,7 @@
 // ============================================================================
 const { supabaseAdmin } = require('../config/database');
 const { etDateToUtcStart, etDateToUtcEnd } = require('./etUtils');
-const { excludePostDate } = require('./postDate');
+const { countableSales } = require('./countableSales');
 const logger = require('./logger');
 
 // ── Catalog ─────────────────────────────────────────────────────────────────
@@ -144,7 +144,7 @@ async function countWindow({ metric, userIds, companyId, closerSide, from, to })
         // charged. This matters most for metrics with won=false (a "sales
         // submitted" target), which counted every row regardless of status and
         // so credited post-dates the moment their future sale_date arrived.
-        let q = excludePostDate(supabaseAdmin.from('sales').select(sel).in(col, ids));
+        let q = countableSales(supabaseAdmin.from('sales').select(sel).in(col, ids));
         if (!closerSide && companyId) q = q.eq('company_id', companyId);
         if (metric.won) q = q.in('status', WON_STATUSES);
         if (from) q = q.gte('sale_date', from);
@@ -367,7 +367,7 @@ async function activitySeries({ userIds, companyId, closerSide, from, to }) {
     const sales = await fetchAll(() => {
       // Same rule as countWindow: the activity series must not draw a
       // sales_submitted bar for a post-date nobody has charged yet.
-      let q = excludePostDate(supabaseAdmin.from('sales')
+      let q = countableSales(supabaseAdmin.from('sales')
         .select(`${sCol}, status, sale_date, monthly_payment, down_payment`).in(sCol, ids));
       if (!closerSide && companyId) q = q.eq('company_id', companyId);
       if (from) q = q.gte('sale_date', from);
