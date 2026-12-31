@@ -93,8 +93,8 @@ const BoxRow = ({ box, onSaved, onDelete }) => {
           <div className="sm:col-span-2"><Field label="DB host" v={f.db_host} onChange={v => set('db_host', v)} ph="db.host or IP" /></div>
           <Field label="Port" v={f.db_port} onChange={v => set('db_port', v.replace(/\D/g, ''))} ph="3306" />
           <Field label="Database" v={f.db_name} onChange={v => set('db_name', v)} ph="asterisk" />
-          <Field label="DB user" v={f.db_user} onChange={v => set('db_user', v)} ph="crm_read" />
-          <Field label={box?.has_db_pass ? 'DB pass (blank=keep)' : 'DB pass'} v={f.db_pass} onChange={v => set('db_pass', v)} ph="••••" type="password" />
+          <Field label="DB user" v={f.db_user} onChange={v => set('db_user', v)} ph="crm_read" noFill />
+          <Field label={box?.has_db_pass ? 'DB pass (blank=keep)' : 'DB pass'} v={f.db_pass} onChange={v => set('db_pass', v)} ph="••••" secret />
         </div>
         <p className="text-[11px] sm:text-[10px] mt-1" style={{ color: 'var(--color-text-tertiary)' }}>
           A <b>SELECT-only</b> MySQL user on this dialer. The password is saved on the server and never shown again. Clear the host and save to remove the login.
@@ -126,10 +126,18 @@ const BoxRow = ({ box, onSaved, onDelete }) => {
   );
 };
 
-const Field = ({ label, v, onChange, ph, disabled, type = 'text' }) => (
+// `secret` hides what is typed WITHOUT being a password input. A real
+// type="password" box (and a text box just before it) is what the browser's
+// password manager fills with the saved CRM login -- it put the CRM email and
+// password into the dialer's DB user / DB pass. A text input that is only
+// DRAWN as dots is not offered a saved login; `noFill` says the same for the
+// user box beside it.
+const Field = ({ label, v, onChange, ph, disabled, type = 'text', secret = false, noFill = false }) => (
   <div>
     <label className="block text-[11px] sm:text-[10px] font-bold uppercase tracking-wide mb-0.5" style={{ color: 'var(--color-text-tertiary)' }}>{label}</label>
-    <input type={type} value={v} onChange={e => onChange(e.target.value)} placeholder={ph} disabled={disabled} className="input text-sm" />
+    <input type={secret ? 'text' : type} value={v} onChange={e => onChange(e.target.value)} placeholder={ph} disabled={disabled} className="input text-sm"
+      {...((secret || noFill) ? { autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false, 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-form-type': 'other' } : {})}
+      style={secret && v ? { WebkitTextSecurity: 'disc', textSecurity: 'disc' } : undefined} />
   </div>
 );
 
