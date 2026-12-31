@@ -1,29 +1,28 @@
 // ============================================================================
 // utils/countableSales.js -- which sales rows a COUNT may include.
 //
-// A replaced policy is not a second sale. When a new closed_won policy lands on
-// a VIN, the reconcile trigger (mig 091) stamps superseded_at / superseded_by
-// on the policy it replaces. Both rows stay closed_won, so every counter that
-// only excluded post-dates counted the one deal twice (reported 2026-12-31:
-// Company Reports 36, HRMS 35 for the same closer).
+// ONE NUMBER ON EVERY CRM SCREEN (operator's decision, 2027-01-01): a manager
+// count is the compliance count. A count leaves out an un-charged post-date
+// (a reminder, not a sale) and NOTHING else.
 //
-// The test is the one utils/hrmsSync.js and utils/hrmsMetrics.js use:
-// superseded_at IS NULL. Keep the three the same, or the CRM and the HRMS
-// disagree again. In SQL (mig 380): `superseded_at IS NULL`.
+// A replaced (superseded) policy IS counted. Mig 380 left it out so Company
+// Reports matched the HRMS; the manager screens then showed fewer sales than
+// Compliance -> Sales (499 approved sales fewer all time), and 207 replaced
+// policies whose replacement was later cancelled or deleted were counted
+// nowhere. Mig 381 undid it.
 //
-// Use countableSales(q) for any count, sum or leaderboard of sales.
-// Do NOT use it for a list of records (All Sales, exports, a customer's
-// history, the policy timeline): those show every row on purpose.
+// The HRMS push (utils/hrmsSync.js, utils/hrmsMetrics.js) is NOT changed: it
+// still leaves a replaced policy out, so the CRM and the HRMS differ by those.
+//
+// Use countableSales(q) for any count, sum or leaderboard of sales, so the
+// rule stays in one place.
 // ============================================================================
 const { excludePostDate } = require('./postDate');
 
-/** Pure. Has this sale row been replaced by a newer policy? */
+/** Pure. Has this sale row been replaced by a newer policy? (Not a count rule.) */
 const isSuperseded = (sale) => !!(sale && sale.superseded_at);
 
-/** Query filter: leave replaced policies out. */
-const excludeSuperseded = (q) => q.is('superseded_at', null);
+/** Query filter: a sale that counts = not an un-charged post-date. */
+const countableSales = (q) => excludePostDate(q);
 
-/** Query filter: a sale that counts = not an un-charged post-date, not replaced. */
-const countableSales = (q) => excludeSuperseded(excludePostDate(q));
-
-module.exports = { isSuperseded, excludeSuperseded, countableSales };
+module.exports = { isSuperseded, countableSales };

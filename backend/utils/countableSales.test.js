@@ -4,7 +4,7 @@ jest.mock('../config/database', () => {
 });
 const fs = require('fs');
 const path = require('path');
-const { isSuperseded, excludeSuperseded, countableSales } = require('./countableSales');
+const { isSuperseded, countableSales } = require('./countableSales');
 
 describe('isSuperseded', () => {
   test('a stamp means replaced; no stamp, null or no row means not', () => {
@@ -22,37 +22,31 @@ describe('the query filter', () => {
     const q = new Proxy({}, { get: (_, name) => (...args) => { calls.push([name, ...args]); return q; } });
     return { q, calls };
   };
-  test('excludeSuperseded asks for superseded_at IS NULL and nothing else', () => {
-    const { q, calls } = spy();
-    excludeSuperseded(q);
-    expect(calls).toEqual([['is', 'superseded_at', null]]);
-  });
-  test('countableSales leaves out post-dates AND replaced policies', () => {
+  test('countableSales leaves out post-dates and nothing else', () => {
     const { q, calls } = spy();
     countableSales(q);
-    expect(calls).toContainEqual(['is', 'superseded_at', null]);
-    expect(calls.some(c => c[0] === 'or' && /closer_disposition/.test(c[1]))).toBe(true);
+    expect(calls.length).toBe(1);
+    expect(calls[0][0] === 'or' && /closer_disposition/.test(calls[0][1])).toBe(true);
   });
-  test('it adds no status filter: cancelled and in-review sales are counted as before', () => {
+  test('it never filters on superseded_at: a replaced policy is counted (mig 381)', () => {
     const { q, calls } = spy();
     countableSales(q);
-    expect(calls.some(c => c[1] === 'status')).toBe(false);
+    expect(JSON.stringify(calls)).not.toMatch(/superseded/);
   });
 });
 
 describe('on rows', () => {
   const fake = require('../testing/supabaseFake');
-  test('one deal keyed twice counts once; cancelled and in-review rows stay', async () => {
+  test('the count is the compliance count: a replaced row is counted', async () => {
     fake.reset();
     await fake.admin.from('sales').insert([
       { id: 'old', status: 'closed_won', superseded_at: '2026-12-29T20:11:06Z', closer_disposition: 'Sale' },
       { id: 'new', status: 'closed_won', superseded_at: null, closer_disposition: 'Sale' },
       { id: 'cancelled', status: 'cancelled', superseded_at: null, closer_disposition: 'Sale' },
       { id: 'review', status: 'pending_review', closer_disposition: null },
-      { id: 'old-cancelled', status: 'cancelled', superseded_at: '2026-10-02T00:00:00Z', closer_disposition: 'Sale' },
     ]);
     const { data } = await countableSales(fake.admin.from('sales').select('id'));
-    expect(data.map(r => r.id).sort()).toEqual(['cancelled', 'new', 'review']);
+    expect(data.map(r => r.id).sort()).toEqual(['cancelled', 'new', 'old', 'review']);
   });
 });
 
@@ -73,10 +67,10 @@ describe('the counters use it', () => {
     expect(read('routes/compliance.js')).toMatch(/bySaleDate\(countableSales\(sq\)\)/);
     expect(read('routes/companies.js')).not.toMatch(/excludePostDate\(/);
   });
-  test('mig 380 applies the same test in SQL', () => {
-    const sql = fs.readFileSync(path.join(root, 'migrations/380_superseded_not_counted.sql'), 'utf8');
+  test('mig 381 takes the mig 380 line back out of both SQL functions', () => {
+    const sql = fs.readFileSync(path.join(root, 'migrations/381_replaced_policies_counted_again.sql'), 'utf8');
     expect(sql).toMatch(/app_company_agent_report/);
     expect(sql).toMatch(/compliance_company_kpis/);
-    expect(sql).toMatch(/superseded_at IS NULL/);
+    expect(sql).toMatch(/replace\(v_def, v_line, ''\)/);
   });
 });

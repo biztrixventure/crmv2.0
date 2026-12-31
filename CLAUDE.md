@@ -2834,6 +2834,29 @@ named people), answered in a popup, result on the admin side.
 - 18 unit tests. NOT clicked through in a browser; no poll was created by the
   build.
 
+### Manager counts ARE the compliance counts (mig 381, applied 2027-01-01)
+**This REVERSES the mig 380 section below**, by the operator's decision: one
+number on every CRM screen. A count leaves out un-charged post-dates and
+NOTHING else; a replaced (superseded) policy is counted again.
+- Why: after 380 the manager screens showed fewer sales than Compliance ->
+  Sales, which counts every row (approved: 4,196 vs 3,697 all time, 474 vs 470
+  in December 2026). And 207 of the 499 replaced approved policies had a
+  replacement that was later cancelled (193) or deleted (14): that deal was
+  counted nowhere.
+- `countableSales(q)` in `utils/countableSales.js` is now `excludePostDate(q)`
+  only. Every counter still goes through it (the test still fails a file that
+  calls `excludePostDate` directly), so the rule stays in one place.
+- Mig 381 removes 380's one line from `app_company_agent_report` and
+  `compliance_company_kpis`, in place.
+- **The CRM and the HRMS differ again by the replaced policies**
+  (`hrmsSync.js` / `hrmsMetrics.js` still test `superseded_at`, not changed):
+  Danish Waris is 36 in Company Reports and 35 in the HRMS for December 2026.
+- Still different from the unfiltered Compliance Sales total: post-dates
+  (31 in December). Tick the post-date filter there to compare.
+- A middle rule was built and dropped the same day ("left out only while the
+  replacement is still approved", a computed field `replaced_by_live`): the
+  operator chose the compliance count instead. The function was dropped.
+
 ### A replaced policy is not a second sale (mig 380, applied 2026-12-31)
 A new closed_won policy on a VIN stamps `superseded_at` / `superseded_by` on the
 one it replaces (mig 091). Both rows stay closed_won, so every count that only
