@@ -1078,6 +1078,34 @@ async function teamLeadName(sale) {
   } catch { return null; }
 }
 
+// The company each person on a sale works for, for the drawer's People rows.
+// A person can be in several companies, so the pick is: for the closer a
+// closer-type company, for the fronter the company the sale is filed under
+// (sales are filed under the FRONTER company); active memberships first.
+// Never throws: a failed read leaves the names null.
+async function peopleCompanies(sale) {
+  const out = { closer_company_name: null, fronter_company_name: null };
+  try {
+    const uids = [...new Set([sale.closer_id, sale.fronter_id].filter(Boolean))];
+    if (!uids.length) return out;
+    const { data } = await supabaseAdmin
+      .from('user_company_roles')
+      .select('user_id, company_id, is_active, companies(name, company_type)')
+      .in('user_id', uids);
+    const rows = (data || []).filter(r => r.companies?.name);
+    const pick = (uid, prefer) => {
+      const mine = rows.filter(r => r.user_id === uid)
+        .sort((a, b) => (b.is_active !== false) - (a.is_active !== false));
+      return (mine.find(prefer) || mine[0])?.companies?.name || null;
+    };
+    out.closer_company_name = sale.closer_id
+      ? pick(sale.closer_id, r => r.companies.company_type === 'closer') : null;
+    out.fronter_company_name = sale.fronter_id
+      ? pick(sale.fronter_id, r => r.company_id === sale.company_id) : null;
+  } catch { /* names stay null */ }
+  return out;
+}
+
 // ============================================================================
 // GET /sales/:id - Get a single sale
 // ============================================================================
@@ -1132,6 +1160,7 @@ router.get(
         closer_name:  nameOf(sale.closer_id),
         fronter_name: nameOf(sale.fronter_id),
         team_lead_name: await teamLeadName(sale),
+        ...(await peopleCompanies(sale)),
         // Both shapes on purpose: `companies` is what the list route emits and
         // what some grids read; `company_name` is the flat one the drawer wants.
         companies:    companyRes.data || null,

@@ -171,6 +171,22 @@ export default function SaleDetailDrawer({ sale: saleProp, onClose, onResold }) 
   const [groupSiblings, setGroupSiblings] = useState([]);
   // Every failed charge on this post-date (mig 221, append-only).
   const [chargeAttempts, setChargeAttempts] = useState([]);
+  // The company of the closer and of the fronter. A list row does not carry
+  // them, so the single-sale read is asked once per opened sale.
+  const [peopleCo, setPeopleCo] = useState({});
+  useEffect(() => {
+    setPeopleCo({});
+    if (!sale?.id || sale.closer_company_name !== undefined) return;
+    let off = false;
+    client.get(`sales/${sale.id}`)
+      .then(r => {
+        const s = r.data?.sale;
+        if (!off && s) setPeopleCo({ closer: s.closer_company_name || null, fronter: s.fronter_company_name || null });
+      })
+      .catch(() => { /* the names show without a company */ });
+    return () => { off = true; };
+  }, [sale?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     setGroupSiblings([]);
     if (!sale?.id) return;
@@ -237,6 +253,11 @@ export default function SaleDetailDrawer({ sale: saleProp, onClose, onResold }) 
 
   if (!sale) return null;
 
+  // A person's row: the name, and under it the company they work for.
+  const person = (name, company) => (company
+    ? <span className="inline-flex flex-col items-end"><span>{name}</span><span className="text-xs text-text-tertiary">{company}</span></span>
+    : name);
+
   // Closer-side roles only — fronters never see this button per privacy spec.
   const closerSide = ['closer', 'closer_manager', 'company_admin', 'operations_manager', 'compliance_manager', 'superadmin', 'readonly_admin'].includes(user?.role);
   const fallback = ['cancelled', 'compliance_cancelled', 'closed_won', 'sold', 'closed_lost', 'expired'];
@@ -274,7 +295,13 @@ export default function SaleDetailDrawer({ sale: saleProp, onClose, onResold }) 
     year:    sale.car_year  ? <Row key="year"  label="Year"  value={sale.car_year} /> : null,
     make:    sale.car_make  ? <Row key="make"  label="Make"  value={sale.car_make} /> : null,
     model:   sale.car_model ? <Row key="model" label="Model" value={sale.car_model} /> : null,
-    miles:   sale.car_miles ? <Row key="miles" label="Miles" value={Number(sale.car_miles).toLocaleString()} /> : null,
+    // The car_miles column is not filled; the form keeps it in form_data.Miles.
+    miles:   (() => {
+      const raw = sale.car_miles ?? fd.Miles ?? fd.Mileage ?? fd.CarMiles;
+      if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+      const n = Number(String(raw).replace(/,/g, '').trim());
+      return <Row key="miles" label="Miles" value={Number.isFinite(n) ? n.toLocaleString() : String(raw)} />;
+    })(),
     vin:     sale.car_vin   ? <Row key="vin"   label="VIN"   value={sale.car_vin} mono /> : null,
     client:  sale.client_name ? <Row key="client" label="Client" value={sale.client_name} /> : null,
     plan:    sale.plan        ? <Row key="plan"   label="Plan"   value={sale.plan} /> : null,
@@ -289,8 +316,8 @@ export default function SaleDetailDrawer({ sale: saleProp, onClose, onResold }) 
     monthly_payment:  (canFinancial && sale.monthly_payment)  ? <Row key="monthly_payment" label="Monthly Payment" value={`$${Number(sale.monthly_payment).toLocaleString()}/mo`} highlight="var(--color-success-600)" /> : null,
     down_payment:     (canFinancial && sale.down_payment)     ? <Row key="down_payment" label="Down Payment" value={`$${Number(sale.down_payment).toLocaleString()}`} /> : null,
     payment_due_note: (canFinancial && sale.payment_due_note) ? <Row key="payment_due_note" label="Due Note" value={sale.payment_due_note} /> : null,
-    closer:  sale.closer_name  ? <Row key="closer"  label="Closer"  value={sale.closer_name} /> : null,
-    fronter: sale.fronter_name ? <Row key="fronter" label="Fronter" value={sale.fronter_name} /> : null,
+    closer:  sale.closer_name  ? <Row key="closer"  label="Closer"  value={person(sale.closer_name, sale.closer_company_name ?? peopleCo.closer)} /> : null,
+    fronter: sale.fronter_name ? <Row key="fronter" label="Fronter" value={person(sale.fronter_name, sale.fronter_company_name ?? peopleCo.fronter)} /> : null,
     created: <Row key="created" label="Created" value={new Date(sale.created_at).toLocaleString()} />,
     updated: (sale.updated_at && sale.updated_at !== sale.created_at) ? <Row key="updated" label="Updated" value={new Date(sale.updated_at).toLocaleString()} /> : null,
     submitted_for_review: sale.submitted_for_review_at ? <Row key="submitted_for_review" label="Submitted for Review" value={new Date(sale.submitted_for_review_at).toLocaleString()} /> : null,
