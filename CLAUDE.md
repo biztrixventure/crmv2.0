@@ -2915,3 +2915,36 @@ dialer disposition and no closer.
   recording near the disposition (the `tmc` box timed out for part of the run),
   8 only the fronter's, 1 an unknown id. The recovery itself was NOT run.
 - NOT clicked through in a browser.
+- **Done 2027-01-01**: 44 dialer logins the roster named were added to 40 users
+  (exact name match, login on nobody else; the `inb` box gives fronters a second
+  numeric login: 10xx Wavetech, 30xx Onyx, 40xx EasyTech). December recovery run:
+  of 1,150 transfers with a dialer disposition and no closer, 661 were filled
+  (nearest closer recording within 60 minutes of the disposition, on the
+  customer's own number); every filled row is in `transfers_closer_recovery_382`
+  (service-role only) with the recording it was matched on. Not filled: 201 no
+  recording, 151 a closer call more than an hour away, 133 only the fronter's
+  call, 4 an id on no user (`WTI1084`, `1008`, `5013`). Earlier months
+  (Aug-Nov 2026, 3,223 transfers) were NOT run.
+- Recovery for Sep-Nov 2026 run the same way the same day: November 198,
+  October 282, September 143 filled. `TMC100257` took ~245 closer calls in
+  Sep-Nov and is on no CRM user.
+
+### A dialer box can carry a read-only database login (mig 383, applied 2027-01-01)
+`non_agent_api` answers one lead at a time and knows a call only when a
+recording exists; the dialer's own database names the agent on every call.
+Admin -> VICIdial -> Dialer boxes has a "Database (read-only)" part per box:
+host, port, database (default `asterisk`), user, password, and **Test database**.
+- Columns `db_host/db_port/db_name/db_user/db_pass` (+ `db_tested_at`,
+  `db_test_result`) on `vicidial_boxes`. The API never returns `db_pass`
+  (`has_db_pass` only); a blank password keeps the saved one; a blank host
+  removes the login. The table had every grant open to `authenticated` behind
+  RLS with no policies; the grants are revoked now.
+- **`utils/dialerDb.js` only reads.** `query()` refuses anything but a single
+  SELECT / SHOW; `testConnection()` reads `SHOW GRANTS` and says so when the
+  login can do more than read, and checks the five VICIdial tables the CRM needs
+  exist. One short-lived connection per call, no pool: a dialer is a live phone
+  system. `mysql2` is required lazily.
+- Nothing reads the dialer database yet. The closer credit still comes from the
+  disposition webhook + `creditCloserDispoAgents`; moving it to the call log is
+  the next step, one box at a time.
+- NOT clicked through in a browser; no dialer login was entered by the build.

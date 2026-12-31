@@ -2155,8 +2155,37 @@ api.get('/boxes', superOnly, asyncHandler(async (req, res) => {
   if (error) return res.status(500).json({ error: error.message });
   // Never ship the API password to the client — the edit form leaves it blank
   // (blank = keep). Just signal whether one is set.
-  const boxes = (data || []).map(b => ({ ...b, api_pass: undefined, has_pass: !!b.api_pass }));
+  // Same for the read-only database login (mig 383).
+  const boxes = (data || []).map(b => ({ ...b, api_pass: undefined, has_pass: !!b.api_pass, db_pass: undefined, has_db_pass: !!b.db_pass }));
   res.json({ boxes });
+}));
+
+// The read-only database login of a box (mig 383). A blank password keeps the
+// saved one; a blank host removes the login. Kept apart from the box fields so a
+// request from a browser tab on the previous build (which sends none of these)
+// changes nothing.
+function dbPatchOf(b) {
+  const patch = {};
+  if (b.db_host !== undefined) patch.db_host = String(b.db_host || '').trim() || null;
+  if (b.db_port !== undefined) { const n = parseInt(b.db_port, 10); patch.db_port = n > 0 && n < 65536 ? n : null; }
+  if (b.db_name !== undefined) patch.db_name = String(b.db_name || '').trim() || null;
+  if (b.db_user !== undefined) patch.db_user = String(b.db_user || '').trim() || null;
+  if (b.db_pass !== undefined && b.db_pass !== '') patch.db_pass = String(b.db_pass);
+  if (patch.db_host === null) Object.assign(patch, { db_port: null, db_name: null, db_user: null, db_pass: null, db_tested_at: null, db_test_result: null });
+  return patch;
+}
+const safeBox = (b) => (b ? { ...b, api_pass: undefined, has_pass: !!b.api_pass, db_pass: undefined, has_db_pass: !!b.db_pass } : b);
+
+// Try the saved login: can the CRM reach the dialer's database, and is the
+// login really read-only? Reads only (SELECT VERSION, SHOW GRANTS, table names).
+api.post('/boxes/:id/db-test', superOnly, asyncHandler(async (req, res) => {
+  const { data: box } = await supabaseAdmin.from('vicidial_boxes').select('*').eq('id', req.params.id).maybeSingle();
+  if (!box) return res.status(404).json({ error: 'Box not found' });
+  if (!box.db_host || !box.db_user) return res.status(400).json({ error: 'Save the database host and user first' });
+  const result = await require('../utils/dialerDb').testConnection(box);
+  await supabaseAdmin.from('vicidial_boxes')
+    .update({ db_tested_at: new Date().toISOString(), db_test_result: result }).eq('id', box.id).then(() => {}, () => {});
+  res.json(result);
 }));
 
 api.post('/boxes', superOnly, asyncHandler(async (req, res) => {
@@ -2171,12 +2200,13 @@ api.post('/boxes', superOnly, asyncHandler(async (req, res) => {
     sort_order: parseInt(b.sort_order, 10) || 0,
     note: b.note ? String(b.note).trim() : null,
     validation_url: b.validation_url ? String(b.validation_url).trim() : null,
+    ...dbPatchOf(b),
   };
   if (!row.name || !row.prefix || !row.base_url || !row.api_user) return res.status(400).json({ error: 'name, prefix, base_url and api_user are required' });
   const { data, error } = await supabaseAdmin.from('vicidial_boxes').insert(row).select().single();
   if (error) return res.status(error.code === '23505' ? 409 : 500).json({ error: error.code === '23505' ? 'A box with that name already exists' : error.message });
   await refreshBoxes();
-  res.json({ box: data });
+  res.json({ box: safeBox(data) });
 }));
 
 api.patch('/boxes/:id', superOnly, asyncHandler(async (req, res) => {
@@ -2191,10 +2221,11 @@ api.patch('/boxes/:id', superOnly, asyncHandler(async (req, res) => {
   if (b.sort_order !== undefined) patch.sort_order = parseInt(b.sort_order, 10) || 0;
   if (b.note !== undefined) patch.note = b.note ? String(b.note).trim() : null;
   if (b.validation_url !== undefined) patch.validation_url = b.validation_url ? String(b.validation_url).trim() : null;
+  Object.assign(patch, dbPatchOf(b));
   const { data, error } = await supabaseAdmin.from('vicidial_boxes').update(patch).eq('id', req.params.id).select().single();
   if (error) return res.status(error.code === '23505' ? 409 : 500).json({ error: error.code === '23505' ? 'A box with that name already exists' : error.message });
   await refreshBoxes();
-  res.json({ box: data });
+  res.json({ box: safeBox(data) });
 }));
 
 api.delete('/boxes/:id', superOnly, asyncHandler(async (req, res) => {

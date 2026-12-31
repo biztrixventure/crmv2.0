@@ -48,13 +48,24 @@ const Boxes = () => {
 
 const BoxRow = ({ box, onSaved, onDelete }) => {
   const isNew = !box;
-  const [f, setF] = useState({ name: box?.name || '', prefix: box?.prefix || '', base_url: box?.base_url || '', api_user: box?.api_user || '', api_pass: box ? '' : '', validation_url: box?.validation_url || '', is_active: box ? box.is_active : true });
+  const [f, setF] = useState({ name: box?.name || '', prefix: box?.prefix || '', base_url: box?.base_url || '', api_user: box?.api_user || '', api_pass: box ? '' : '', validation_url: box?.validation_url || '', is_active: box ? box.is_active : true,
+    db_host: box?.db_host || '', db_port: box?.db_port || '', db_name: box?.db_name || '', db_user: box?.db_user || '', db_pass: '' });
   const [busy, setBusy] = useState(false);
+  // The read-only database login (mig 383): last test result, and a test running.
+  const [dbTest, setDbTest] = useState(box?.db_test_result || null);
+  const [testing, setTesting] = useState(false);
+  const testDb = async () => {
+    setTesting(true);
+    try { const r = await client.post(`vicidial/boxes/${box.id}/db-test`); setDbTest(r.data); }
+    catch (e) { setDbTest({ ok: false, message: e.response?.data?.error || 'Test failed' }); }
+    finally { setTesting(false); }
+  };
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const save = async () => {
     setBusy(true);
     try {
       const body = { ...f }; if (!isNew && !body.api_pass) delete body.api_pass;   // blank = keep
+      if (!body.db_pass) delete body.db_pass;                                      // blank = keep
       if (isNew) await client.post('vicidial/boxes', body); else await client.patch(`vicidial/boxes/${box.id}`, body);
       toast.success(isNew ? 'Box added' : 'Box saved'); onSaved();
     } catch (e) { toast.error(e.response?.data?.error || 'Save failed'); } finally { setBusy(false); }
@@ -73,6 +84,34 @@ const BoxRow = ({ box, onSaved, onDelete }) => {
         <p className="text-[11px] sm:text-[10px] mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
           Full URL of the dialer's IP-validation portal. Leave blank for the classic <code>http://&lt;host&gt;:81/index.php</code> form. Set it for dialers with a custom scheme/port/path (e.g. <code>https://host:81/KyZvls/index.php</code>).
         </p>
+      </div>
+      <div className="mt-3 pt-3" style={{ borderTop: '1px dashed var(--color-border)' }}>
+        <p className="text-[11px] sm:text-[10px] font-bold uppercase tracking-wide mb-1.5" style={{ color: 'var(--color-text-tertiary)' }}>
+          Database (read-only) — optional
+        </p>
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+          <div className="sm:col-span-2"><Field label="DB host" v={f.db_host} onChange={v => set('db_host', v)} ph="db.host or IP" /></div>
+          <Field label="Port" v={f.db_port} onChange={v => set('db_port', v.replace(/\D/g, ''))} ph="3306" />
+          <Field label="Database" v={f.db_name} onChange={v => set('db_name', v)} ph="asterisk" />
+          <Field label="DB user" v={f.db_user} onChange={v => set('db_user', v)} ph="crm_read" />
+          <Field label={box?.has_db_pass ? 'DB pass (blank=keep)' : 'DB pass'} v={f.db_pass} onChange={v => set('db_pass', v)} ph="••••" type="password" />
+        </div>
+        <p className="text-[11px] sm:text-[10px] mt-1" style={{ color: 'var(--color-text-tertiary)' }}>
+          A <b>SELECT-only</b> MySQL user on this dialer. The password is saved on the server and never shown again. Clear the host and save to remove the login.
+        </p>
+        {!isNew && box.db_host && (
+          <div className="flex flex-wrap items-center gap-2 mt-2">
+            <button onClick={testDb} disabled={testing} className="text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 disabled:opacity-50"
+              style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
+              {testing ? <Loader2 size={13} className="animate-spin" /> : <Wifi size={13} />} Test database
+            </button>
+            {dbTest && (
+              <span className="text-xs font-semibold" style={{ color: dbTest.ok && dbTest.read_only ? 'var(--color-success-600, #16a34a)' : dbTest.ok ? 'var(--color-warning-700, #b45309)' : 'var(--color-error-500, #dc2626)' }}>
+                {dbTest.message}{dbTest.version ? ` (MySQL ${dbTest.version})` : ''}
+              </span>
+            )}
+          </div>
+        )}
       </div>
       <div className="flex items-center justify-between mt-2">
         <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--color-text-secondary)' }}>
