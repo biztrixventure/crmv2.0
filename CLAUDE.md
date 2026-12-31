@@ -2883,3 +2883,35 @@ one closer in December 2026.
 - Dry run 2026-12-31 (the patch inside a DO block that ends in RAISE, so it
   rolled back): Danish Waris 36 -> 35, Muhammad Jazim Ali 29 -> 27, every other
   closer unchanged.
+
+### A closer's transfers need their dialer id (mig 382, applied 2027-01-01)
+Reported as "two closers show very few transfers in Company Reports". The
+report was right about what it had: a transfer is credited to a closer only when
+the dialer's disposition arrives with that closer's dialer id AND the id is on a
+profile (`resolveAgent`), or when the closer sells the lead in the CRM. Zain Ul
+Abideen Ali had no id until 2026-12-30; Awn Muhammad's was mistyped
+(`TMC10068`, the dialer says `TMC100068`; fixed by id). December 2026: 40 and 23
+transfers against 300-490 for every other closer, and 1,150 transfers with a
+dialer disposition and no closer.
+- **The dialer id is kept on the row now**: `transfers.closer_dispo_agent`
+  (uppercase), written by `applyCloserDispo` (`agent` param, passed by
+  `closerDispoHandler` only). An id that resolves to someone who may NOT be the
+  closer (a fronter marking their own lead) is never written. The update retries
+  without the column, so the backend may run ahead of 382.
+- **`creditCloserDispoAgents()`** in `routes/vicidial.js`: every 10 minutes from
+  `utils/scheduler.js` (required lazily) and right after `POST /vicidial/agents`
+  saves ids. Same two rules as the live path (resolveAgent, closer-side, not the
+  transfer's creator); fills an EMPTY closer only. Reads through
+  `app_uncredited_closer_agents()` (service_role only).
+- `GET /vicidial/agents/unknown` (superadmin) = ids that still resolve to
+  nobody, with transfer counts; shown as a red box on VICIdial -> Agent mapping.
+- **The right id comes from the dialer's own roster**: `fetchAgentRoster`
+  (`agent_stats_export`) lists login + full name per box. Closers work on box
+  `inb` (group `tmcsolinb`).
+- **Old transfers CAN be recovered from the dialer, not from the CRM**:
+  `recording_lookup` names the agent on every recording, and
+  `listCandidatesByPhoneLeads` reaches the closer's leg on another box. Read-only
+  test on 100 of the 1,150: 64 named a closer (Awn 17, Zain 12), 27 had no
+  recording near the disposition (the `tmc` box timed out for part of the run),
+  8 only the fronter's, 1 an unknown id. The recovery itself was NOT run.
+- NOT clicked through in a browser.

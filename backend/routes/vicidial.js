@@ -232,10 +232,45 @@ async function lookupDispoName(companyId, rawCode) {
   return await globalDispoName(rawCode);
 }
 
+// ── Transfers waiting on a dialer id (mig 382) ──────────────────────────────
+// A closer disposition whose dialer id was on no profile left the transfer with
+// no closer. The id is kept on the row (closer_dispo_agent); this credits every
+// such transfer once the id resolves to a closer, by the SAME two rules
+// applyCloserDispo uses: resolveAgent names the person, and only a closer-side
+// user who did not create the transfer may be its closer. It fills empty closer
+// fields only -- it never replaces a closer already there.
+// Returns { credited, unknown: [{ agent, transfers, first_at, last_at }] }, where
+// unknown = ids that still resolve to nobody.
+async function creditCloserDispoAgents({ onlyAgents = null } = {}) {
+  const out = { credited: 0, unknown: [] };
+  const { data, error } = await supabaseAdmin.rpc('app_uncredited_closer_agents');
+  if (error) return { ...out, skipped: error.message };   // backend ahead of mig 382
+  const want = onlyAgents ? new Set(onlyAgents.map(a => String(a).toUpperCase())) : null;
+  for (const row of (data || [])) {
+    if (want && !want.has(row.agent)) continue;
+    const { userId } = await resolveAgent(row.agent);
+    if (!userId) { out.unknown.push(row); continue; }
+    if (!(await isCloserSideUser(userId))) continue;      // a fronter's own id: not a closer
+    // A still-pending transfer becomes "assigned", as it would have live.
+    const a = await supabaseAdmin.from('transfers')
+      .update({ assigned_closer_id: userId, assigned_to: userId, status: 'assigned' })
+      .eq('closer_dispo_agent', row.agent).is('assigned_closer_id', null)
+      .or(`created_by.is.null,created_by.neq.${userId}`).eq('status', 'pending').select('id');
+    const b = await supabaseAdmin.from('transfers')
+      .update({ assigned_closer_id: userId, assigned_to: userId })
+      .eq('closer_dispo_agent', row.agent).is('assigned_closer_id', null)
+      .or(`created_by.is.null,created_by.neq.${userId}`).select('id');
+    const n = (a.data || []).length + (b.data || []).length;
+    if (a.error || b.error) logger.warn('VICIDIAL_CREDIT', `${row.agent}: ${(a.error || b.error).message}`);
+    if (n) { out.credited += n; logger.success('VICIDIAL_CREDIT', `${n} transfer(s) credited to ${userId} from dialer id ${row.agent}`); }
+  }
+  return out;
+}
+
 // Apply a closer disposition onto a transfer: stamp vicidial fields, claim the
 // closer (so the fronter sees the name), and log a disposition_action with the
 // matching config's colour/id (mirrors a manual CRM disposition).
-async function applyCloserDispo({ transfer, dispoCompanyId, closerUserId, dispoName, rawDispo, talk }) {
+async function applyCloserDispo({ transfer, dispoCompanyId, closerUserId, dispoName, rawDispo, talk, agent }) {
   const now = new Date().toISOString();
   const updates = {
     vicidial_dispo: rawDispo || null,
@@ -262,6 +297,13 @@ async function applyCloserDispo({ transfer, dispoCompanyId, closerUserId, dispoN
     // Only promote a still-pending transfer (never downgrade completed/rejected).
     if (!transfer.status || transfer.status === 'pending') updates.status = 'assigned';
   }
+  // Keep the dialer id that set this disposition (mig 382). When the id is not
+  // on any profile yet, the closer cannot be credited now -- but with the id
+  // kept on the row, creditCloserDispoAgents credits it the day the id is
+  // added. An id that resolves to someone who may NOT be the closer (a fronter
+  // marking their own lead) is never kept: it would overwrite a real closer's.
+  const agentId = String(agent || '').trim().toUpperCase();
+  if (agentId && (!closerUserId || closerOk)) updates.closer_dispo_agent = agentId.slice(0, 40);
   // The transfers UPDATE, the dispo-config lookup, and the duplicate check are all
   // independent (none reads another's result) — run them together (Y1) instead of
   // three serial round-trips on the hot webhook path.
@@ -282,8 +324,18 @@ async function applyCloserDispo({ transfer, dispoCompanyId, closerUserId, dispoN
         .gte('created_at', new Date(Date.now() - 12_000).toISOString()).limit(1).maybeSingle()
     : Promise.resolve({ data: null });
 
+  // Deploy-order safe: before mig 382 the column is not there, and a closer's
+  // disposition must still land.
+  const saveTransfer = async () => {
+    let r = await supabaseAdmin.from('transfers').update(updates).eq('id', transfer.id);
+    if (r.error && updates.closer_dispo_agent && /closer_dispo_agent/.test(r.error.message || '')) {
+      const { closer_dispo_agent: _drop, ...rest } = updates;
+      r = await supabaseAdmin.from('transfers').update(rest).eq('id', transfer.id);
+    }
+    return r;
+  };
   const [{ error }, { data: cfg }, { data: dupe }] = await Promise.all([
-    supabaseAdmin.from('transfers').update(updates).eq('id', transfer.id),
+    saveTransfer(),
     cfgQuery,
     dupQuery,
   ]);
@@ -1031,7 +1083,7 @@ const closerDispoHandler = asyncHandler(async (req, res) => {
     // Always log a disposition_action so the outcome shows everywhere (compliance,
     // closer tab, admin) like a manual one. Mapped → friendly name; unmapped →
     // the raw dialer code (still visible; admin can map it later to rename).
-    await applyCloserDispo({ transfer: tr, dispoCompanyId, closerUserId, dispoName, rawDispo: dispo, talk });
+    await applyCloserDispo({ transfer: tr, dispoCompanyId, closerUserId, dispoName, rawDispo: dispo, talk, agent: closerAgent });
     dbg.outcome = `matched transfer ${tr.id} on "${code}"`;
     logger.success('VICIDIAL_DISPO', `Transfer ${tr.id} ← "${dispo}" → ${mapped?.disposition_name || '(unmapped)'}`);
     return res.json({ ok: true, transfer_id: tr.id, mapped: mapped?.disposition_name || null });
@@ -2009,7 +2061,16 @@ api.post('/agents', superOnly, asyncHandler(async (req, res) => {
     ({ error } = await supabaseAdmin.from('user_profiles').update({ vicidial_agent_id: primary }).eq('user_id', req.body.user_id));
   }
   if (error) return res.status(error.code === '23505' ? 409 : 500).json({ error: error.code === '23505' ? 'That agent id is already mapped to another user' : error.message });
+  // Transfers that were waiting on one of these ids get their closer now.
+  if (agentIds.length) creditCloserDispoAgents({ onlyAgents: agentIds }).catch(() => {});
   res.json({ ok: true });
+}));
+
+// Dialer ids that set closer dispositions but are on no CRM profile, with how
+// many transfers each is holding without a closer (mig 382).
+api.get('/agents/unknown', superOnly, asyncHandler(async (req, res) => {
+  const r = await creditCloserDispoAgents();
+  res.json({ unknown: r.unknown, credited: r.credited, pending_migration: !!r.skipped });
 }));
 
 // ── superadmin: disposition map (raw dialer code → CRM disposition) ──────────
@@ -2273,6 +2334,7 @@ api.get('/number-activity', asyncHandler(async (req, res) => {
 // them with a synthetic req/res, never over HTTP.
 module.exports = {
   ingest, api, reconcileQueuedDispoForTransfer, fetchAndApplyDispo, resolveAgent, xferCode,
+  creditCloserDispoAgents,
   fronterXferHandler, closerDispoHandler,
   realCode,   // exported for its tests — the rule is small and easy to break
 };

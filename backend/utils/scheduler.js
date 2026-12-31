@@ -199,6 +199,19 @@ function startBackgroundJobs() {
     _timers.push(setInterval(webhooks, webhookSec * 1000));
   }
 
+  // Transfers whose closer disposition came with a dialer id that was on no
+  // profile (mig 382) get their closer once the id is added. One grouped read
+  // per run; nothing to do = no writes. Required lazily: routes/vicidial.js is
+  // a route module and must not load before the scheduler's own imports.
+  const closerCredit = () => {
+    try {
+      require('../routes/vicidial').creditCloserDispoAgents()
+        .catch(e => logger.warn('JOBS', `closer credit: ${e.message}`));
+    } catch (e) { logger.warn('JOBS', `closer credit: ${e.message}`); }
+  };
+  setTimeout(closerCredit, 3 * 60 * 1000);
+  _timers.push(setInterval(closerCredit, 10 * 60 * 1000));
+
   // Numbers lent with a time limit go back to whoever dealt them, and everyone
   // below that holder loses their copy too. Idempotent and a no-op for every
   // assignment without a deadline, which is all of them until someone sets one.

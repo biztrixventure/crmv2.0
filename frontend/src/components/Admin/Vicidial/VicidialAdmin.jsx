@@ -506,6 +506,8 @@ const Agents = () => {
   const [days, setDays] = useState(14);
   const [roster, setRoster] = useState([]);
   const [rosterLoading, setRosterLoading] = useState(false);
+  // Dialer ids that set closer dispositions but are on no profile (mig 382).
+  const [unknownIds, setUnknownIds] = useState([]);
   const [sort, setSort] = useState({ k: 'name', dir: 'asc' });
   const [filter, setFilter] = useState('all');
 
@@ -517,6 +519,8 @@ const Agents = () => {
       setSummary(r.data.summary || null);
     }
     catch { /* ignore */ } finally { setLoading(false); }
+    // Re-read after every reload: saving an id on a person clears it from here.
+    client.get('vicidial/agents/unknown').then(r => setUnknownIds(r.data.unknown || [])).catch(() => {});
   }, [q]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
   useEffect(() => { client.get('vicidial/boxes').then(r => setBoxes(r.data.boxes || r.data || [])).catch(() => {}); }, []);
@@ -579,6 +583,26 @@ const Agents = () => {
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
         Map each VICIdial agent id (the dialer's <code>user</code>) to a CRM user. A person who works <b>more than one box</b> — or who kept an <b>old login and got a new one</b> (e.g. a <code>TMC…</code> id plus a new <code>WTI…</code> id) — should have <b>all of them</b> mapped so every recording resolves. Load the dialer roster to get <b>one-click, name-matched suggestions</b>.
       </p>
+
+      {unknownIds.length > 0 && (
+        <div className="rounded-xl px-3 py-2.5" style={{ background: '#dc262612', border: '1px solid #dc262644' }}>
+          <p className="text-xs font-bold flex items-center gap-1.5" style={{ color: '#b91c1c' }}>
+            <AlertTriangle size={13} /> {unknownIds.length} dialer id{unknownIds.length === 1 ? '' : 's'} not on any user
+          </p>
+          <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+            Closers are setting dispositions under these ids, but no user has them, so the transfers have no closer. Add the id to the right person below and those transfers are credited to them.
+          </p>
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            {unknownIds.map(u => (
+              <span key={u.agent} className="text-xs font-mono font-bold px-2 py-1 rounded-lg"
+                title={`First ${String(u.first_at || '').slice(0, 10)} · last ${String(u.last_at || '').slice(0, 10)}`}
+                style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
+                {u.agent} · {u.transfers} transfer{u.transfers === 1 ? '' : 's'}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* dialer-roster loader */}
       <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
