@@ -212,6 +212,19 @@ function startBackgroundJobs() {
   setTimeout(closerCredit, 3 * 60 * 1000);
   _timers.push(setInterval(closerCredit, 10 * 60 * 1000));
 
+  // The net under the disposition webhook (mig 384): transfers of the last 36
+  // hours that still have no closer are matched to the dialer's own call log.
+  // Reads only, and only for boxes that have a database login. Nothing waiting =
+  // one CRM read and no dialer query. Off: DIALER_DB_CREDIT=off.
+  const closerCreditDb = () => {
+    try {
+      require('./closerCreditDb').creditFromDialerDb()
+        .catch(e => logger.warn('JOBS', `closer credit (dialer db): ${e.message}`));
+    } catch (e) { logger.warn('JOBS', `closer credit (dialer db): ${e.message}`); }
+  };
+  setTimeout(closerCreditDb, 5 * 60 * 1000);
+  _timers.push(setInterval(closerCreditDb, 15 * 60 * 1000));
+
   // Numbers lent with a time limit go back to whoever dealt them, and everyone
   // below that holder loses their copy too. Idempotent and a no-op for every
   // assignment without a deadline, which is all of them until someone sets one.

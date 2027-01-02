@@ -2944,7 +2944,46 @@ host, port, database (default `asterisk`), user, password, and **Test database**
   login can do more than read, and checks the five VICIdial tables the CRM needs
   exist. One short-lived connection per call, no pool: a dialer is a live phone
   system. `mysql2` is required lazily.
-- Nothing reads the dialer database yet. The closer credit still comes from the
-  disposition webhook + `creditCloserDispoAgents`; moving it to the call log is
-  the next step, one box at a time.
+- Since mig 384 the closer credit also reads it (see the next section).
 - NOT clicked through in a browser; no dialer login was entered by the build.
+
+### Closer credit from the dialer's call log (mig 384, applied 2027-01-01)
+The disposition webhook is still the FIRST door and is not changed. Behind it,
+`utils/closerCreditDb.js` (`creditFromDialerDb`, every 15 minutes from
+`utils/scheduler.js`, last 36 hours) reads `vicidial_closer_log` (+ `_archive`)
+on every active box that has a database login and fills the closer on transfers
+that have none. Off switch: env `DIALER_DB_CREDIT=off`.
+- **It only fills an EMPTY closer.** The update is by id and guarded
+  `assigned_closer_id IS NULL`, so the webhook, a sale or a manual assignment
+  always wins. Every fill is a row in `transfers_closer_recovery_382`
+  (`source='closer_log'`, with the call it matched and the status before), which
+  is how one is undone -- by id (the SQL is in the migration file).
+- The match (`pickCloserCall`, tested): same 10-digit number, a call by a login
+  that `resolveAgent` + `isCloserSideUser` say is a CLOSER, never the transfer's
+  creator, within 20 minutes of the transfer (distance 0 when the transfer's
+  time is inside the call). Checked against 2,657 transfers the webhook had
+  credited: 97.5% the same closer, 9 in 10 inside the call, 99th percentile 15
+  minutes. Dialer time is naive box time: `naiveToUtcMs` with the box's `tz`.
+- System users (`VDCL`, `VDAD`, blank) and no-agent statuses (DROP, TIMEOT,
+  AFTHRS, ...) are never a closer's call.
+- **A blank outcome is filled too, on the live run only**: when the transfer has
+  no disposition at all and the call ended more than 30 minutes ago, the call's
+  status goes through the webhook's OWN code (`bumpDispoMap`,
+  `applyCloserDispo`). A disposition that opens the sale form is left for the
+  closer. Never on a backfill: `applyCloserDispo` stamps "now". Off switch:
+  `DIALER_DB_OUTCOMES=off`. The log's status matched the CRM's stored
+  disposition on 2,300 of 2,413 (the rest are later corrections).
+- A box that cannot be reached is logged and skipped; the next run tries again.
+  Nothing is filled from a read that failed.
+- Nearly every closer call is on box `inb` (8,896 of 9,949 in December 2026).
+- Backfill run 2027-01-01 (the archive starts 2026-07-16): July 606, August
+  1,213, September 666, October 1,617, November 2,531, December 1,174 (7,807
+  transfers; 0 of them differ from their record). Still with no closer after
+  it: 961 / 282 / 229 / 123 / 318 / 255 (no closer call on that number).
+- Logins in the call log that are on no working CRM user: `ONYX100091`
+  (Hussain Ali Mirza, 387 calls Jul-Aug; his CRM profile has no company),
+  `TMC100392` (two CRM profiles with that name, neither with a company),
+  `ETC0017`, `10001` / `10002` (an IT test login), `TMC100648`.
+  `TMC100257` (dialer name "Taha") was put on the 1-Vertex closer Muhammad
+  Taha by inference.
+- NOT clicked through in a browser.

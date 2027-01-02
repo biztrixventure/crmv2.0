@@ -2365,7 +2365,10 @@ api.get('/number-activity', asyncHandler(async (req, res) => {
 // them with a synthetic req/res, never over HTTP.
 module.exports = {
   ingest, api, reconcileQueuedDispoForTransfer, fetchAndApplyDispo, resolveAgent, xferCode,
-  creditCloserDispoAgents,
+  creditCloserDispoAgents, isCloserSideUser,
+  // For the dialer-database net (utils/closerCreditDb.js): the webhook's own
+  // disposition steps, so a disposition it recovers lands exactly as a live one.
+  applyCloserDispo, bumpDispoMap, dispoOpensSaleForm,
   fronterXferHandler, closerDispoHandler,
   realCode,   // exported for its tests — the rule is small and easy to break
 };
